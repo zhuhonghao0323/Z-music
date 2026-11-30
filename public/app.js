@@ -488,6 +488,14 @@ async function boot() {
         window.desktop.toggleWidget();
       }
     });
+    window.desktop.onIslandDock?.((dock) => {
+      if (!['top', 'bottom', 'left', 'right'].includes(dock)) return;
+      state.settings.island = { ...islandConfig(), dock };
+      applyIslandAppearance();
+      applyIslandLayout(islandExpanded);
+      renderView();
+      saveSettings({ island: { dock } }).catch(() => {});
+    });
     window.desktop.onMini((mini) => {
       document.body.classList.toggle('mini', mini);
       document.getElementById('modal-root').innerHTML = '';
@@ -2327,6 +2335,7 @@ function applyIslandAppearance() {
   document.body.classList.toggle('island-wide', wide);
   document.body.classList.toggle('island-small', !wide);
   document.documentElement.style.setProperty('--island-scale', String(config.size / 100));
+  requestAnimationFrame(applyIslandShape);
 }
 
 /** 参考岛仔的收起/展开几何：收起小条，展开面板；大屏更宽、小屏紧凑 */
@@ -2334,9 +2343,85 @@ function islandMetrics(expanded) {
   const config = islandConfig();
   const scale = config.size / 100;
   const wide = document.body.classList.contains('island-wide');
-  const width = Math.round((expanded ? (wide ? 440 : 380) : (wide ? 340 : 300)) * scale);
-  const height = Math.round((expanded ? (wide ? 190 : 168) : (wide ? 74 : 66)) * scale);
-  return { width, height, dock: config.dock, expanded };
+  const length = Math.round((expanded ? (wide ? 440 : 380) : (wide ? 340 : 300)) * scale);
+  const depth = Math.round((expanded ? (wide ? 190 : 168) : (wide ? 74 : 66)) * scale);
+  // 刘海肩部要向外翻出屏幕 17.6px，窗口左右各留一段透明画布
+  const pad = config.shape === 'notch' && config.dock !== 'left' && config.dock !== 'right'
+    ? Math.ceil(18 * scale) : 0;
+  document.documentElement.style.setProperty('--island-pad', pad + 'px');
+  return { width: length + pad * 2, height: depth, dock: config.dock, expanded };
+}
+
+/**
+ * 直接照搬岛仔 src/shape.rs 的轮廓：肩部 (1-t)^2.4 外翻 + 底部大圆角采样。
+ * rows 的采样点数固定，收起/展开时 clip-path 可以平滑形变。
+ */
+function islandPolygon(shape, along, depth, dock, pad = 0) {
+  const scale = islandConfig().size / 100;
+  const rows = [];
+  if (shape === 'pill') {
+    const r = Math.min(depth, along) / 2;
+    const n = 10;
+    // 顺时针：上边 → 右上角 → 右边 → 右下角 → 下边 → 左下角 → 左边 → 左上角
+    rows.push([0, r]);
+    for (let i = 1; i <= n; i++) {
+      const a = -Math.PI / 2 + (i / n) * (Math.PI / 2);
+      rows.push([along - r + r * Math.cos(a), r + r * Math.sin(a)]);
+    }
+    rows.push([along, depth - r]);
+    for (let i = 1; i <= n; i++) {
+      const a = (i / n) * (Math.PI / 2);
+      rows.push([along - r + r * Math.cos(a), depth - r + r * Math.sin(a)]);
+    }
+    rows.push([r, depth]);
+    for (let i = 1; i <= n; i++) {
+      const a = Math.PI / 2 + (i / n) * (Math.PI / 2);
+      rows.push([r + r * Math.cos(a), depth - r + r * Math.sin(a)]);
+    }
+    rows.push([0, r]);
+    for (let i = 1; i <= n; i++) {
+      const a = Math.PI + (i / n) * (Math.PI / 2);
+      rows.push([r + r * Math.cos(a), r + r * Math.sin(a)]);
+    }
+    return rows;
+  }
+  // 刘海：先按「贴顶」坐标生成，再按停靠边映射到窗口局部坐标
+  const flare = 17.6 * scale;
+  const flareH = 16 * scale;
+  const radius = Math.min(33 * scale, depth / 2, along / 2);
+  for (let i = 0; i <= 14; i++) {
+    const t = i / 14;
+    const wing = flare * Math.pow(1 - t, 2.4);
+    rows.push([flareH * t, -wing, along + wing]);
+  }
+  if (depth - radius > flareH) rows.push([depth - radius, 0, along]);
+  for (let i = 1; i <= 20; i++) {
+    const a = (i / 20) * (Math.PI / 2);
+    rows.push([depth - radius + radius * Math.sin(a), radius - radius * Math.cos(a), along - radius + radius * Math.cos(a)]);
+  }
+  const points = [];
+  for (const [y, , right] of rows) points.push([right, y]);
+  for (let i = rows.length - 1; i >= 0; i--) points.push([rows[i][1], rows[i][0]]);
+  const mapped = points.map(([x, y]) => {
+    if (dock === 'bottom') return [x + pad, depth - y];
+    if (dock === 'left') return [y, x + pad];
+    if (dock === 'right') return [depth - y, x + pad];
+    return [x + pad, y];
+  });
+  return mapped;
+}
+
+function applyIslandShape() {
+  const bar = document.getElementById('player-bar');
+  if (!bar) return;
+  const config = islandConfig();
+  const side = config.dock === 'left' || config.dock === 'right';
+  const rect = bar.getBoundingClientRect();
+  const pad = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--island-pad')) || 0;
+  const along = Math.max(1, side ? rect.height : rect.width - pad * 2);
+  const depth = Math.max(1, side ? rect.width - pad * 2 : rect.height);
+  const points = islandPolygon(config.shape, along, depth, config.dock, side ? 0 : pad);
+  bar.style.clipPath = `polygon(${points.map(([x, y]) => `${x.toFixed(1)}px ${y.toFixed(1)}px`).join(',')})`;
 }
 
 function applyIslandLayout(expanded) {
@@ -2348,6 +2433,7 @@ function setIslandExpanded(expanded) {
   islandExpanded = expanded;
   document.body.classList.toggle('island-expanded', expanded);
   applyIslandLayout(expanded);
+  requestAnimationFrame(applyIslandShape);
 }
 
 function initIsland() {
@@ -2384,6 +2470,21 @@ function initIsland() {
     document.body.classList.toggle('island-pinned', islandPinned);
     toast(islandPinned ? '灵动岛已固定展开' : '灵动岛将自动收起');
   });
+
+  // 形变跟随窗口尺寸；拖动到屏幕边缘时吸附到最近的边
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => applyIslandShape()).observe(bar);
+  let dragStart = null;
+  bar.addEventListener('pointerdown', (event) => {
+    if (event.target.closest('button') || event.target.closest('.track') || event.target.closest('.volume')) return;
+    dragStart = { x: event.screenX, y: event.screenY };
+  });
+  bar.addEventListener('pointerup', (event) => {
+    if (!dragStart) return;
+    const moved = Math.hypot(event.screenX - dragStart.x, event.screenY - dragStart.y);
+    dragStart = null;
+    if (moved > 24) window.desktop?.snapIsland?.(event.screenX, event.screenY);
+  });
+  bar.addEventListener('pointercancel', () => { dragStart = null; });
 }
 
 async function setIslandOption(key, value) {

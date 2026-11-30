@@ -21,6 +21,8 @@ contextBridge.exposeInMainWorld('desktop', {
   mainTopState: () => ipcRenderer.invoke('win:main-top-state'),
   // 灵动岛布局：形状/停靠/尺寸/展开状态
   islandLayout: (layout) => ipcRenderer.send('win:island-layout', layout),
+  snapIsland: (x, y) => ipcRenderer.send('win:snap-island', x, y),
+  onIslandDock: (cb) => ipcRenderer.on('island-dock', (_e, dock) => cb(dock)),
   // 兼容旧的队列展开调用
   miniExpand: (height) => ipcRenderer.send('win:mini-expand', height),
   miniHeight: () => ipcRenderer.invoke('win:mini-height')

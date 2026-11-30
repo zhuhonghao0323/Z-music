@@ -22,15 +22,26 @@ let islandLayout = { dock: 'top', expanded: false, width: 360, height: 72 };
 function applyIslandLayout() {
   if (!mini || !mainWindow || mainWindow.isDestroyed()) return;
   const work = screen.getPrimaryDisplay().workArea;
-  const width = Math.max(120, Math.round(islandLayout.width));
-  const height = Math.max(36, Math.round(islandLayout.height));
-  let y;
-  if (islandLayout.dock === 'bottom') y = work.y + work.height - height;
-  else if (islandLayout.dock === 'left' || islandLayout.dock === 'right') y = work.y + Math.round((work.height - height) / 2);
-  else y = work.y;
-  const x = islandLayout.dock === 'left' ? work.x
-    : islandLayout.dock === 'right' ? work.x + work.width - width
-    : work.x + Math.round((work.width - width) / 2);
+  const side = islandLayout.dock === 'left' || islandLayout.dock === 'right';
+  // 左右停靠时岛体转 90°：宽高互换，深度贴边、长度沿边
+  const length = Math.max(36, Math.round(side ? islandLayout.height : islandLayout.width));
+  const depth = Math.max(36, Math.round(side ? islandLayout.width : islandLayout.height));
+  const width = side ? depth : length;
+  const height = side ? length : depth;
+  let x, y;
+  if (islandLayout.dock === 'bottom') {
+    x = work.x + Math.round((work.width - width) / 2);
+    y = work.y + work.height - height;
+  } else if (islandLayout.dock === 'left') {
+    x = work.x;
+    y = work.y + Math.round((work.height - height) / 2);
+  } else if (islandLayout.dock === 'right') {
+    x = work.x + work.width - width;
+    y = work.y + Math.round((work.height - height) / 2);
+  } else {
+    x = work.x + Math.round((work.width - width) / 2);
+    y = work.y;
+  }
   mainWindow.setBounds({ x, y, width, height });
 }
 
@@ -186,6 +197,22 @@ ipcMain.on('win:island-layout', (_e, layout) => {
   if (!layout || typeof layout !== 'object') return;
   islandLayout = { ...islandLayout, ...layout };
   applyIslandLayout();
+});
+
+/** 拖动松手时吸附到最近的屏幕边缘，并通知渲染进程更新设置 */
+ipcMain.on('win:snap-island', (_e, x, y) => {
+  if (!mainWindow || !mini) return;
+  const work = screen.getPrimaryDisplay().workArea;
+  const distances = {
+    top: Math.abs(y - work.y),
+    bottom: Math.abs(work.y + work.height - y),
+    left: Math.abs(x - work.x),
+    right: Math.abs(work.x + work.width - x)
+  };
+  const dock = Object.entries(distances).sort((a, b) => a[1] - b[1])[0][0];
+  islandLayout.dock = dock;
+  applyIslandLayout();
+  mainWindow.webContents.send('island-dock', dock);
 });
 
 // 兼容旧的队列展开调用：等价于只改高度，保持当前宽度与停靠边

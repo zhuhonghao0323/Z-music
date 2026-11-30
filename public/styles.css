@@ -2886,21 +2886,25 @@ body.mini .player-bar {
   position: absolute; inset: 0; width: 100%; max-width: 560px; height: 100%; margin: 0 auto;
   display: flex; align-items: center; gap: 8px;
   padding: 0 12px;
-  background: rgba(18, 18, 23, 0.86);
+  background: linear-gradient(180deg, rgba(44, 44, 52, 0.92), rgba(17, 17, 22, 0.94));
   border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 10px 30px rgba(0, 0, 0, 0.3);
+  filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.3));
   -webkit-backdrop-filter: blur(22px) saturate(1.22);
   backdrop-filter: blur(22px) saturate(1.22);
-  transition: border-radius 0.28s cubic-bezier(0.22, 1, 0.36, 1), padding 0.28s ease, background 0.28s ease;
+  transition: clip-path 0.34s cubic-bezier(0.22, 1, 0.36, 1), padding 0.28s ease, background 0.28s ease;
 }
-body.mini.island-notch .player-bar { border-radius: 0 0 28px 28px; border-top: none; }
+body.mini.island-notch .player-bar {
+  border-radius: 0; border-top: none;
+  padding-left: calc(var(--island-pad, 0px) + 12px);
+  padding-right: calc(var(--island-pad, 0px) + 12px);
+}
 body.mini.island-pill .player-bar { inset: 6px; width: auto; height: auto; border-radius: 999px; }
 body.mini.island-pinned .player-bar { border-color: rgba(232, 163, 61, 0.55); }
 body.light.mini .player-bar {
-  background: rgba(255, 255, 255, 0.84);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(238, 241, 247, 0.9));
   border-color: rgba(255, 255, 255, 0.9);
   color: rgba(17, 19, 23, 0.92);
-  box-shadow: inset 0 1px 0 #fff, 0 10px 30px rgba(60, 70, 90, 0.2);
+  filter: drop-shadow(0 10px 22px rgba(60, 70, 90, 0.22));
 }
 
 /* 收起：封面 + 标题 + 三个核心按钮，歌词可选单行 */
