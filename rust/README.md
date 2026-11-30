@@ -1,0 +1,62 @@
+# Z music · Rust + egui
+
+Z music 的彻底重构版：大面板不再使用 Electron / HTML / CSS / Node，界面、曲库、播放、歌词与持久化全部用 Rust + egui 实现。
+
+**灵动岛与小窗口不使用自研实现**：按用户要求，直接集成岛仔原版 [`Renly1994/xiaotang-daozai`](https://github.com/Renly1994/xiaotang-daozai) v0.6.72，先完整跑起来，后续再微调。Z music 只负责启动 / 关闭官方 `daozai.exe`，岛体形态、吸附、悬停展开、图钉、拖动变形、托盘设置全部由岛仔自己管理。
+
+## 目录结构
+
+```
+desktop-app/
+├─ rust/                       # Z music 大面板（Rust + egui 重构）
+│  ├─ src/                     # app / ui / player / library / lyrics / store / model
+│  ├─ testdata/                # 验收用 demo.wav + demo.lrc
+│  ├─ ACCEPTANCE.md            # 本轮验收清单
+│  └─ README.md
+├─ vendor/xiaotang-daozai/     # 岛仔完整源码（v0.6.72，原样保留）
+└─ island/
+   ├─ bin/daozai.exe           # 官方 release 便携包解压出的可执行文件
+   ├─ SHA256SUMS.txt           # 官方校验文件
+   └─ README.md                # 便携包获取与放置说明
+```
+
+## 构建
+
+需要 Rust stable、MinGW-w64（GNU target）和可用的 crates 镜像。
+
+```bash
+cd rust
+cargo test --offline
+cargo build --release --offline -j 4
+./target/x86_64-pc-windows-gnu/release/zmusic.exe --demo
+```
+
+Windows 上默认使用 `x86_64-pc-windows-gnu`，`.cargo/config.toml` 已指向本机 MinGW。`--demo` 会自动把 `rust/testdata` 加入曲库并播放测试音频。
+
+## 已实现（大面板）
+
+- 本地曲库扫描（mp3 / flac / m4a / wav / ogg / aac / opus），读取标题、歌手、专辑、时长
+- 播放队列、播放 / 暂停、上一首 / 下一首、顺序 / 单曲 / 随机、进度拖动、音量
+- 歌单新建与加歌、收藏
+- LRC 歌词解析与当前行显示
+- 深色 / 浅色主题、渐变背景开关（默认关闭）
+- 中文字体注入（`C:/Windows/Fonts/msyh.ttc`）
+- 设置与曲库持久化；首次运行从旧 `%APPDATA%\BeansMusic` 迁移
+
+## 岛仔原版集成
+
+- `IslandProcess`（`rust/src/app.rs`）按以下顺序定位 `daozai.exe`：
+  设置页覆盖路径 → 环境变量 `ZMUSIC_DAOZAI_EXE` → 运行目录 / 上级目录的 `island/bin` → 开发目录 → `%APPDATA%\Daozai`
+- 设置页「灵动岛 · 岛仔原版」可开关自启、查看运行状态、立即启动 / 关闭；底栏「岛」按钮同样可开关
+- 开关写入 `%APPDATA%\ZMusicRS\settings.json` 的 `island.enabled`；退出 Z music 时子进程自动回收
+- 启动失败按 6 秒节流重试，并在设置页显示原因（例如未找到便携包）
+
+## 后续微调（本轮不做）
+
+Z music 播放状态 → 岛仔 `smtc::Shared` 桥接、岛仔播放控制反控 Z music、主题 / 形态 / 大小联动。正确注入点见 `ACCEPTANCE.md`。
+
+## 未实现（后续阶段）
+
+在线音源、WebDAV 双向同步、可视化特效、多屏跟随与全屏避让、插件集市。
+
+验收清单见 `ACCEPTANCE.md`。

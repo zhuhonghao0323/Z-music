@@ -1,6 +1,7 @@
 node_modules/
 dist/
 release/
+rust/target/
 *.log
 qr-kugou-status.txt
 .workbuddy/
@@ -14,3 +15,11 @@ scripts/.auth/
 # 截图只保留 README 引用的主页图
 screenshots/*
 !screenshots/01-home.png
+
+# 岛仔官方便携包：二进制体积大且由官方发布，仓库只保留说明与校验文件
+# 本机运行所需的 daozai.exe 按 island/README.md 下载后放入 island/bin/
+island/chunks/
+island/Daozai-*.zip
+island/Daozai-Setup-*.exe
+island/bin/**/*.exe
+island/bin/**/THIRD_PARTY_NOTICES.txt
