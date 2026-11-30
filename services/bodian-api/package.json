@@ -1,0 +1,9 @@
+{
+  "name": "beans-bodian-api",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "bodian-music-api": "0.1.2"
+  }
+}

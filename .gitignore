@@ -1,0 +1,16 @@
+node_modules/
+dist/
+release/
+*.log
+qr-kugou-status.txt
+.workbuddy/
+.DS_Store
+
+# 本地登录态 / 设备标识，绝不能提交
+services/bodian-api/.auth-device.json
+services/bodian-api/.auth-session.json
+scripts/.auth/
+
+# 截图只保留 README 引用的主页图
+screenshots/*
+!screenshots/01-home.png

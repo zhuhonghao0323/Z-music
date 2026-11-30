@@ -1,0 +1,71 @@
+{
+  "name": "z-music",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Z music 桌面端：本地曲库 + 沉浸式播放 + WebDAV 跨端同步",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "start:web": "node server.js",
+    "start:open": "node server.js --open",
+    "dev": "electron .",
+    "dist": "electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "31.7.7",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.zmusic.desktop",
+    "productName": "Z music",
+    "asar": true,
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "server.js",
+        "to": "app-server/server.js"
+      },
+      {
+        "from": "src",
+        "to": "app-server/src"
+      },
+      {
+        "from": "public",
+        "to": "app-server/public"
+      },
+      {
+        "from": "services",
+        "to": "app-server/services"
+      },
+      {
+        "from": "build/app-server-package.json",
+        "to": "app-server/package.json"
+      },
+      {
+        "from": "qinglong",
+        "to": "qinglong"
+      }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    }
+  }
+}

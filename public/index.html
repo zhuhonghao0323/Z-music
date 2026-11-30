@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Z music</title>
+<meta name="theme-color" content="#0d0b09" />
+<link rel="icon" type="image/jpeg" href="/assets/icons/app-icon.jpg" />
+<link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<div class="ambient" aria-hidden="true"></div>
+<div class="titlebar" id="titlebar" data-glass>
+  <div class="tl-title">Z music</div>
+  <div class="tl-group">
+    <button class="tl-btn win" data-win="minimize" title="最小化"><span data-icon="winMin"></span></button>
+    <button class="tl-btn win" data-win="maximize" title="最大化"><span data-icon="winMax"></span></button>
+    <button class="tl-btn win close" data-win="close" title="关闭"><span data-icon="winClose"></span></button>
+  </div>
+</div>
+<div id="app">
+  <aside class="sidebar" data-glass>
+    <div class="brand">
+      <div class="brand-mark" data-icon="note"></div>
+      <div>
+        <div class="brand-name">Z music</div>
+        <div class="brand-sub">桌面音乐库</div>
+      </div>
+    </div>
+
+    <nav class="nav" id="nav">
+      <button data-view="home" class="active"><span data-icon="home"></span>主页</button>
+      <button data-view="playlists"><span data-icon="library"></span>歌单</button>
+      <button data-view="search"><span data-icon="search"></span>搜索</button>
+      <button data-view="library"><span data-icon="library"></span>音乐库</button>
+      <button data-view="settings"><span data-icon="settings"></span>设置</button>
+    </nav>
+
+    <div class="side-section">
+      <div class="side-head">
+        <span>我的歌单</span>
+        <button id="new-playlist" title="新建歌单"><span data-icon="plus"></span></button>
+      </div>
+      <div class="playlist-nav" id="playlist-nav"></div>
+    </div>
+
+    <div class="side-foot">
+      <span class="dot" id="sync-dot"></span>
+      <span id="sync-badge">未配置同步</span>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <h1 id="topbar-title">主页</h1>
+      <span class="sub" id="topbar-sub"></span>
+      <div class="spacer"></div>
+      <div id="topbar-actions" style="display:flex;gap:6px"></div>
+    </header>
+    <section class="view" id="view"></section>
+  </main>
+</div>
+
+<footer class="player-bar" id="player-bar" data-glass>
+  <!-- 区域一：歌曲信息（约 22%） -->
+  <div class="pb-zone pb-zone-song">
+    <div class="pb-cover" id="pb-cover"><img alt="" /></div>
+    <div class="pb-info">
+      <div class="pb-title-row">
+        <span class="pb-title" id="pb-title">未在播放</span>
+        <span class="pb-artist" id="pb-artist">选择一首歌开始</span>
+      </div>
+      <div class="pb-lyric" id="pb-lyric"></div>
+    </div>
+  </div>
+
+  <!-- 区域二：核心播放控制（约 36%） -->
+  <div class="pb-zone pb-zone-core pb-center">
+    <div class="pb-controls">
+      <button class="pb-btn" id="pb-mode" title="播放模式"><span data-icon="repeat"></span></button>
+      <button class="pb-btn" id="pb-prev" title="上一首"><span data-icon="prev"></span></button>
+      <button class="pb-play" id="pb-play" title="播放/暂停"><span data-icon="play"></span></button>
+      <button class="pb-btn" id="pb-next" title="下一首"><span data-icon="next"></span></button>
+      <button class="pb-btn" id="pb-fav" title="收藏"><span data-icon="heart"></span></button>
+    </div>
+    <div class="pb-progress">
+      <span class="pb-time" id="pb-current">0:00</span>
+      <div class="track" id="pb-track"><div class="fill" id="pb-fill"></div><div class="knob" id="pb-knob"></div></div>
+      <span class="pb-time right" id="pb-duration">0:00</span>
+    </div>
+  </div>
+
+  <!-- 区域三：播放设置（约 17%），与核心控制区分离 -->
+  <div class="pb-zone pb-zone-settings">
+    <div class="pb-select-wrap" id="quality-wrap">
+      <button class="pb-select pb-select-mini" id="pb-quality" title="音质" data-glass><b id="pb-quality-value">标准</b><span data-icon="chevron-up"></span></button>
+      <div class="pb-menu" id="quality-menu" data-glass>
+        <div class="pb-menu-title">播放音质（不可用会自动降级）</div>
+        <button data-quality="128k" class="active">标准 128k</button>
+        <button data-quality="320k">高品质 320k</button>
+        <button data-quality="flac">无损 FLAC</button>
+        <button data-quality="wav">WAV</button>
+      </div>
+    </div>
+    <span class="pb-setting-divider" aria-hidden="true"></span>
+    <div class="pb-select-wrap" id="source-wrap">
+      <button class="pb-select pb-select-mini" id="pb-source" title="音源" data-glass><b id="pb-source-value">自动</b><span data-icon="chevron-up"></span></button>
+      <div class="pb-menu" id="source-menu" data-glass>
+        <div class="pb-menu-title">解析方式</div>
+        <button data-layer="auto" class="active">自动（依次尝试）</button>
+        <button data-layer="native">平台官方</button>
+        <button data-layer="cross">跨平台同名</button>
+        <button data-layer="script">自定义脚本</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 区域四：辅助功能（约 25%） -->
+  <div class="pb-zone pb-zone-assist pb-right">
+    <button class="pb-btn" id="pb-queue" title="播放队列"><span data-icon="list"></span></button>
+    <button class="pb-btn" id="pb-pin" title="窗口置顶"><span data-icon="pin"></span></button>
+    <button class="pb-btn" id="pb-volume-icon" title="静音"><span data-icon="volume"></span></button>
+    <div class="volume" id="volume"><div class="fill" id="volume-fill"></div></div>
+    <span class="pb-divider"></span>
+    <button class="pb-btn pb-utility" data-win="toggle-mini" title="音乐胶囊"><span data-icon="capsule"></span></button>
+    <button class="pb-btn pb-utility" data-win="toggle-widget" title="桌面小组件"><span data-icon="widget"></span></button>
+    <button class="pb-expand" id="pb-expand" title="返回完整窗口"><span data-icon="expand"></span></button>
+  </div>
+</footer>
+<div class="now-playing" id="now-playing">
+  <canvas class="np-visual" id="np-visual"></canvas>
+  <div class="np-bg" id="np-bg"></div>
+  <div class="np-veil"></div>
+  <div class="np-shell">
+    <div class="np-top">
+      <button class="np-back" id="np-close" title="返回"><span data-icon="back"></span><span>返回</span></button>
+      <div class="center">
+        <div class="np-state" id="np-state">已暂停</div>
+        <div class="np-album" id="np-album">Z music</div>
+      </div>
+    </div>
+
+    <div class="np-main">
+      <div class="np-left">
+        <div class="np-cover" id="np-cover"><img alt="" /></div>
+        <div class="np-meta">
+          <div class="text">
+            <div class="np-title" id="np-title">未在播放</div>
+            <div class="np-artist" id="np-artist"></div>
+          </div>
+        </div>
+      </div>
+      <div class="np-right">
+        <div class="np-lyrics" id="np-lyrics"></div>
+      </div>
+    </div>
+
+    <div class="np-bottom">
+      <div class="np-progress">
+        <span class="time" id="np-current">0:00</span>
+        <div class="track" id="np-track"><div class="fill" id="np-fill"></div><div class="knob" id="np-knob"></div></div>
+        <span class="time right" id="np-duration">0:00</span>
+      </div>
+      <div class="np-controls">
+        <button class="np-ctl" id="np-mode" title="播放模式"><span data-icon="repeat"></span></button>
+        <button class="np-ctl" id="np-prev" title="上一首"><span data-icon="prev"></span></button>
+        <button class="np-play" id="np-play" title="播放/暂停"><span data-icon="play"></span></button>
+        <button class="np-ctl" id="np-next" title="下一首"><span data-icon="next"></span></button>
+        <button class="np-ctl" id="np-fav" title="收藏"><span data-icon="heart"></span></button>
+        <button class="np-ctl" id="np-queue" title="播放队列"><span data-icon="list"></span></button>
+        <div class="np-fxbar">
+          <button class="np-fx-trigger" id="np-fx-trigger" title="切换特效" data-glass>
+            <span data-icon="sparkle"></span><span id="np-fx-name">极光</span><span data-icon="chevron-up"></span>
+          </button>
+          <div class="fx-popover" id="np-effects" data-glass>
+            <div class="fx-popover-title">视觉效果</div>
+            <button class="fx-chip" data-fx="off">关闭</button>
+            <button class="fx-chip" data-fx="aurora">极光</button>
+            <button class="fx-chip" data-fx="bars">频谱</button>
+            <button class="fx-chip" data-fx="wave">波形</button>
+            <button class="fx-chip" data-fx="stars">星海</button>
+            <button class="fx-chip" data-fx="ember">火星</button>
+            <button class="fx-chip" data-fx="snow">落雪</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toast-wrap"></div>
+<div id="modal-root"></div>
+
+<!-- 桌面小组件（独立窗口，?widget=1 时显示） -->
+<div class="deskwidget" id="widget" data-glass>
+  <div class="w-backdrop" id="w-backdrop" aria-hidden="true"></div>
+  <div class="w-toprow">
+    <div class="w-winbar">
+      <button class="w-winbtn" id="w-back" title="返回主窗口"><span data-icon="back"></span></button>
+      <button class="w-winbtn" id="w-pin" title="窗口置顶"><span data-icon="pin"></span></button>
+      <button class="w-winbtn" id="w-queue" title="播放列表"><span data-icon="list"></span></button>
+      <button class="w-winbtn danger" id="w-close" title="关闭小组件"><span data-icon="winClose"></span></button>
+    </div>
+    <button class="widget-material" id="w-material" title="切换材质（玻璃 / 暮色 / 原色）">玻璃</button>
+  </div>
+  <div class="w-head">
+    <div class="widget-cover" id="w-cover"><img alt="" /></div>
+    <div class="widget-meta">
+      <div class="widget-title" id="w-title">未在播放</div>
+      <div class="widget-artist" id="w-artist">Z music</div>
+      <div class="w-lyric-lines" id="w-lyrics">
+        <span class="w-line" data-line="0"></span>
+        <span class="w-line current" data-line="1"></span>
+        <span class="w-line" data-line="2"></span>
+      </div>
+    </div>
+  </div>
+  <div class="w-progress">
+    <span class="w-time" id="w-current">0:00</span>
+    <div class="widget-track" id="w-track"><div class="fill" id="w-fill"></div></div>
+    <span class="w-time right" id="w-duration">0:00</span>
+  </div>
+  <div class="widget-controls">
+    <button class="widget-btn" id="w-fav" title="收藏"><span data-icon="heart"></span></button>
+    <button class="widget-btn" id="w-prev" title="上一首"><span data-icon="prev"></span></button>
+    <button class="widget-btn play" id="w-play" title="播放/暂停"><span data-icon="play"></span></button>
+    <button class="widget-btn" id="w-next" title="下一首"><span data-icon="next"></span></button>
+    <button class="widget-btn" id="w-lyric-btn" title="显示/隐藏歌词"><span class="w-lyric-text">词</span></button>
+  </div>
+</div>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>
