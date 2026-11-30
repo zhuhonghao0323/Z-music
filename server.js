@@ -184,6 +184,12 @@ function statePayload() {
       },
       theme: settings.theme || 'dark',
       gradient: settings.gradient === true,
+      island: {
+        shape: settings.island?.shape === 'pill' ? 'pill' : 'notch',
+        dock: ['top', 'bottom', 'left', 'right'].includes(settings.island?.dock) ? settings.island.dock : 'top',
+        size: Math.min(140, Math.max(80, Number(settings.island?.size) || 100)),
+        lyrics: settings.island?.lyrics !== false
+      },
       playMode: settings.playMode || 'sequential',
       lastVolume: settings.lastVolume ?? 0.8,
       quality: settings.quality || '128k',
@@ -1265,6 +1271,14 @@ async function handleAPI(req, res, pathname, query) {
     }
     if (typeof body.theme === 'string') settings.theme = body.theme;
     if (typeof body.gradient === 'boolean') settings.gradient = body.gradient;
+    if (body.island && typeof body.island === 'object') {
+      const island = { ...(settings.island || {}) };
+      if (body.island.shape === 'notch' || body.island.shape === 'pill') island.shape = body.island.shape;
+      if (['top', 'bottom', 'left', 'right'].includes(body.island.dock)) island.dock = body.island.dock;
+      if (typeof body.island.size === 'number') island.size = Math.min(140, Math.max(80, Math.round(body.island.size)));
+      if (typeof body.island.lyrics === 'boolean') island.lyrics = body.island.lyrics;
+      settings.island = island;
+    }
     if (typeof body.playMode === 'string') settings.playMode = body.playMode;
     if (typeof body.lastVolume === 'number') settings.lastVolume = body.lastVolume;
     if (typeof body.quality === 'string' && ['128k', '320k', 'flac', 'wav'].includes(body.quality)) settings.quality = body.quality;

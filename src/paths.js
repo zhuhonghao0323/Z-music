@@ -40,6 +40,8 @@ export function emptySettings() {
       autoCheckin: true,
       lastCheckinDate: ''
     },
+    // 灵动岛：刘海/胶囊、停靠边、尺寸与收起时单行歌词
+    island: { shape: 'notch', dock: 'top', size: 100, lyrics: true },
     // 播放特效（参考 lizi 的可视化强度与模式）
     effects: { enabled: true, mode: 'aurora', intensity: 0.62 },
     theme: 'dark',

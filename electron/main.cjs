@@ -1,5 +1,5 @@
 // Electron 主进程：无边框窗口 + 自绘 macOS 风格标题栏 + mini 模式
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, screen } = require('electron');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -14,7 +14,25 @@ let mainWindow = null;
 let widgetWindow = null;
 let serverProcess = null;
 let mini = false;
-let savedNormalBounds = null; // 进出胶囊时保留完整窗口的位置与大小
+let savedNormalBounds = null; // 进出灵动岛时保留完整窗口的位置与大小
+// 灵动岛布局：渲染进程根据设置和展开状态下发，主进程只负责摆窗口
+let islandLayout = { dock: 'top', expanded: false, width: 360, height: 72 };
+
+/** 把灵动岛摆到当前显示器的对应边缘，顶部/底部停靠，横向居中 */
+function applyIslandLayout() {
+  if (!mini || !mainWindow || mainWindow.isDestroyed()) return;
+  const work = screen.getPrimaryDisplay().workArea;
+  const width = Math.max(120, Math.round(islandLayout.width));
+  const height = Math.max(36, Math.round(islandLayout.height));
+  let y;
+  if (islandLayout.dock === 'bottom') y = work.y + work.height - height;
+  else if (islandLayout.dock === 'left' || islandLayout.dock === 'right') y = work.y + Math.round((work.height - height) / 2);
+  else y = work.y;
+  const x = islandLayout.dock === 'left' ? work.x
+    : islandLayout.dock === 'right' ? work.x + work.width - width
+    : work.x + Math.round((work.width - width) / 2);
+  mainWindow.setBounds({ x, y, width, height });
+}
 
 // 服务端代码目录：开发时在项目根，打包后在 resources/app-server
 function serverRoot() {
@@ -90,11 +108,10 @@ function toggleMini() {
   if (mini) {
     // 胶囊允许缩放：最小 360×72，布局自适应
     savedNormalBounds = mainWindow.getBounds();
-    mainWindow.setMinimumSize(360, 72);
+    mainWindow.setMinimumSize(120, 36);
     mainWindow.setResizable(true);
-    mainWindow.setSize(460, 92);
     mainWindow.setAlwaysOnTop(true, 'floating');
-    mainWindow.center();
+    applyIslandLayout();
   } else {
     mainWindow.setAlwaysOnTop(false);
     mainWindow.setResizable(true);
@@ -164,20 +181,18 @@ ipcMain.on('win:show-main', () => {
   mainWindow.focus();
 });
 
-// 胶囊里展开播放队列：临时加高窗口，底边不动，收起时还原
-let miniCapsuleHeight = 92;
+// 灵动岛：渲染进程下发形状/停靠/尺寸/展开状态，主进程只在当前屏幕边缘摆窗口
+ipcMain.on('win:island-layout', (_e, layout) => {
+  if (!layout || typeof layout !== 'object') return;
+  islandLayout = { ...islandLayout, ...layout };
+  applyIslandLayout();
+});
+
+// 兼容旧的队列展开调用：等价于只改高度，保持当前宽度与停靠边
 ipcMain.on('win:mini-expand', (_e, height) => {
   if (!mainWindow || !mini) return;
-  const bounds = mainWindow.getBounds();
-  const target = Math.max(72, Math.round(Number(height) || 0));
-  if (target <= 120) miniCapsuleHeight = target;
-  const nextHeight = target;
-  mainWindow.setBounds({
-    x: bounds.x,
-    y: bounds.y + bounds.height - nextHeight,
-    width: bounds.width,
-    height: nextHeight
-  });
+  islandLayout = { ...islandLayout, height: Math.max(36, Math.round(Number(height) || 0)) };
+  applyIslandLayout();
 });
 ipcMain.handle('win:mini-height', () => mainWindow?.getBounds().height ?? 92);
 

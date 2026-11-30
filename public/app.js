@@ -442,6 +442,7 @@ async function boot() {
   applyTheme(themeParam || state.settings.theme || 'dark');
   const gradientParam = new URLSearchParams(location.search).get('gradient');
   applyGradient(gradientParam === null ? state.settings.gradient === true : gradientParam === '1');
+  applyIslandAppearance();
   player.setMode(state.settings.playMode || 'sequential');
   player.setVolume(Number(state.settings.lastVolume ?? 0.8), false);
   player.applyEffects(state.settings.effects || {});
@@ -494,8 +495,13 @@ async function boot() {
       if (mini) {
         document.body.classList.add('electron');
         document.getElementById('titlebar').style.display = 'none';
+        islandExpanded = false;
+        document.body.classList.remove('island-expanded');
+        applyIslandLayout(false);
       } else {
         document.getElementById('titlebar').style.display = 'flex';
+        islandPinned = false;
+        document.body.classList.remove('island-pinned');
       }
     });
     document.getElementById('pb-expand').addEventListener('click', () => window.desktop.toggleMini());
@@ -507,6 +513,7 @@ async function boot() {
   bindChrome();
   bindStreamSelectors();
   bindPinButton();
+  initIsland();
   initGlass();
   renderAll();
   setInterval(() => refreshSyncBadge(), 60000);
@@ -678,6 +685,15 @@ function bindChrome() {
     }
   });
   document.getElementById('view').addEventListener('input', (event) => {
+    if (event.target.id === 'island-size') {
+      const size = Math.min(140, Math.max(80, Number(event.target.value) || 100));
+      const label = document.getElementById('island-size-value');
+      if (label) label.textContent = size + '%';
+      state.settings.island = { ...(state.settings.island || {}), size };
+      applyIslandAppearance();
+      saveSettings({ island: { size } }).catch(() => {});
+      return;
+    }
     if (event.target.id === 'fx-intensity') {
       const value = Number(event.target.value) / 100;
       const label = document.getElementById('fx-value');
@@ -1341,6 +1357,29 @@ function settingsView() {
         </div>
         <button class="switch ${state.settings.gradient ? 'on' : ''}" data-action="toggle-gradient" aria-label="渐变背景"></button>
       </div>
+
+      <h4 style="margin-top:18px">灵动岛（音乐胶囊）</h4>
+      <p class="desc">刘海贴住屏幕顶边，胶囊悬浮在边缘内侧；鼠标靠近展开，移开自动收起。大屏展开完整控制，小屏只保留核心操作。</p>
+      <div class="island-pick-row">
+        <span class="island-pick-label">形态</span>
+        <button class="island-pick ${state.settings.island?.shape !== 'pill' ? 'active' : ''}" data-action="set-island-shape" data-shape="notch">刘海</button>
+        <button class="island-pick ${state.settings.island?.shape === 'pill' ? 'active' : ''}" data-action="set-island-shape" data-shape="pill">胶囊</button>
+      </div>
+      <div class="island-pick-row">
+        <span class="island-pick-label">停靠</span>
+        ${['top', 'bottom', 'left', 'right'].map((dock) => `<button class="island-pick ${(state.settings.island?.dock || 'top') === dock ? 'active' : ''}" data-action="set-island-dock" data-dock="${dock}">${{ top: '顶部', bottom: '底部', left: '左侧', right: '右侧' }[dock]}</button>`).join('')}
+      </div>
+      <div class="field" style="margin-top:10px">
+        <label>岛体大小 <span id="island-size-value">${state.settings.island?.size || 100}%</span></label>
+        <input id="island-size" type="range" min="80" max="140" step="5" value="${state.settings.island?.size || 100}" />
+      </div>
+      <div class="switch-row">
+        <div>
+          <div style="font-size:13px">收起时显示单行歌词</div>
+          <div style="font-size:11.5px;color:var(--text-faint);margin-top:2px">不展开也能跟着唱</div>
+        </div>
+        <button class="switch ${state.settings.island?.lyrics !== false ? 'on' : ''}" data-action="toggle-island-lyrics" aria-label="收起时显示单行歌词"></button>
+      </div>
     </div>
 
     <div class="panel">
@@ -1765,6 +1804,9 @@ function onViewClick(event) {
   if (action === 'toggle-autocheckin') return toggleAutoCheckin();
   if (action === 'set-theme') return setTheme(target.dataset.theme);
   if (action === 'toggle-gradient') return toggleGradient();
+  if (action === 'set-island-shape') return setIslandOption('shape', target.dataset.shape);
+  if (action === 'set-island-dock') return setIslandOption('dock', target.dataset.dock);
+  if (action === 'toggle-island-lyrics') return setIslandOption('lyrics', !(state.settings.island?.lyrics !== false));
   if (action === 'set-fx') return applyEffectChip(target.dataset.fx);
   if (action === 'refresh-status') return refreshProviderStatus();
   if (action === 'kugou-login') return showKugouLogin('kugou');
@@ -2265,6 +2307,93 @@ async function toggleGradient() {
   await saveSettings({ gradient: next }).catch(() => {});
 }
 
+/* ---------------- 灵动岛：刘海 / 胶囊，靠近展开、移开收起 ---------------- */
+const ISLAND_DEFAULTS = { shape: 'notch', dock: 'top', size: 100, lyrics: true };
+let islandExpanded = false;
+let islandPinned = false;
+let islandTimer = null;
+
+function islandConfig() {
+  return { ...ISLAND_DEFAULTS, ...(state.settings.island || {}) };
+}
+
+function applyIslandAppearance() {
+  const config = islandConfig();
+  document.body.classList.toggle('island-notch', config.shape === 'notch');
+  document.body.classList.toggle('island-pill', config.shape === 'pill');
+  for (const dock of ['top', 'bottom', 'left', 'right']) document.body.classList.toggle(`island-dock-${dock}`, config.dock === dock);
+  document.body.classList.toggle('island-lyrics', config.lyrics);
+  const wide = (window.screen?.width || 1280) >= 1440;
+  document.body.classList.toggle('island-wide', wide);
+  document.body.classList.toggle('island-small', !wide);
+  document.documentElement.style.setProperty('--island-scale', String(config.size / 100));
+}
+
+/** 参考岛仔的收起/展开几何：收起小条，展开面板；大屏更宽、小屏紧凑 */
+function islandMetrics(expanded) {
+  const config = islandConfig();
+  const scale = config.size / 100;
+  const wide = document.body.classList.contains('island-wide');
+  const width = Math.round((expanded ? (wide ? 440 : 380) : (wide ? 340 : 300)) * scale);
+  const height = Math.round((expanded ? (wide ? 190 : 168) : (wide ? 74 : 66)) * scale);
+  return { width, height, dock: config.dock, expanded };
+}
+
+function applyIslandLayout(expanded) {
+  window.desktop?.islandLayout?.(islandMetrics(expanded));
+}
+
+function setIslandExpanded(expanded) {
+  if (!document.body.classList.contains('mini')) return;
+  islandExpanded = expanded;
+  document.body.classList.toggle('island-expanded', expanded);
+  applyIslandLayout(expanded);
+}
+
+function initIsland() {
+  // 预览用：?island=expanded 直接展开，?shape=pill/notch 覆盖形态，?dock=top/bottom 覆盖停靠
+  const params = new URLSearchParams(location.search);
+  const shape = params.get('shape');
+  const dock = params.get('dock');
+  if (shape === 'pill' || shape === 'notch') state.settings.island = { ...islandConfig(), shape };
+  if (['top', 'bottom', 'left', 'right'].includes(dock)) state.settings.island = { ...islandConfig(), dock };
+  applyIslandAppearance();
+  if (params.get('wide') === '1') {
+    document.body.classList.add('island-wide');
+    document.body.classList.remove('island-small');
+  }
+  if (params.get('island') === 'expanded') setTimeout(() => setIslandExpanded(true), 80);
+  const bar = document.getElementById('player-bar');
+  if (!bar) return;
+  bar.addEventListener('mouseenter', () => {
+    clearTimeout(islandTimer);
+    if (islandPinned) return;
+    islandTimer = setTimeout(() => setIslandExpanded(true), 120);
+  });
+  bar.addEventListener('mouseleave', () => {
+    clearTimeout(islandTimer);
+    if (islandPinned) return;
+    islandTimer = setTimeout(() => {
+      const menuOpen = [...bar.querySelectorAll('.pb-menu')].some((menu) => menu.classList.contains('open'));
+      if (!menuOpen && !document.getElementById('modal-root')?.innerHTML) setIslandExpanded(false);
+    }, 320);
+  });
+  bar.addEventListener('dblclick', (event) => {
+    if (event.target.closest('button')) return;
+    islandPinned = !islandPinned;
+    document.body.classList.toggle('island-pinned', islandPinned);
+    toast(islandPinned ? '灵动岛已固定展开' : '灵动岛将自动收起');
+  });
+}
+
+async function setIslandOption(key, value) {
+  state.settings.island = { ...islandConfig(), [key]: value };
+  applyIslandAppearance();
+  setIslandExpanded(islandExpanded);
+  renderView();
+  await saveSettings({ island: { [key]: value } }).catch(() => {});
+}
+
 async function toggleAutoCheckin() {
   const current = state.settings.sources?.autoCheckin !== false;
   await api('/api/settings', { method: 'PUT', body: { sources: { autoCheckin: !current } } });
@@ -2611,7 +2740,8 @@ function showQueue(queue, currentIndex) {
     const capsuleH = window.desktop?.isElectron ? window.innerHeight : 92;
     document.body.style.setProperty('--mini-h', capsuleH + 'px');
     const targetH = Math.min(560, Math.max(capsuleH + 300, capsuleH + Math.min(360, queue.length * 34 + 78)));
-    window.desktop?.miniExpand?.(targetH);
+    const queueWidth = Math.max(islandMetrics(false).width, Math.round(380 * (islandConfig().size / 100)));
+    window.desktop?.islandLayout?.({ width: queueWidth, height: targetH, dock: islandConfig().dock, expanded: true });
     root.innerHTML = `
       <div class="queue-mini">
         <div class="queue-mini-head">
@@ -2629,7 +2759,7 @@ function showQueue(queue, currentIndex) {
       </div>`;
     const closeMini = () => {
       root.innerHTML = '';
-      window.desktop?.miniExpand?.(capsuleH);
+      applyIslandLayout(islandExpanded);
     };
     root.onclick = (event) => {
       if (event.target.closest('[data-mini-close]') || event.target === root) {
@@ -2690,11 +2820,8 @@ document.addEventListener('keydown', (event) => {
     document.getElementById('now-playing').classList.remove('open');
     const hadModal = document.getElementById('modal-root').innerHTML.trim().length > 0;
     document.getElementById('modal-root').innerHTML = '';
-    // 胶囊里收起队列时，把窗口高度还原
-    if (hadModal && document.body.classList.contains('mini')) {
-      const capsuleH = parseFloat(getComputedStyle(document.body).getPropertyValue('--mini-h')) || 92;
-      window.desktop?.miniExpand?.(Math.round(capsuleH));
-    }
+    // 灵动岛里收起队列时，把窗口还原到当前收起/展开尺寸
+    if (hadModal && document.body.classList.contains('mini')) applyIslandLayout(islandExpanded);
   }
 });
 

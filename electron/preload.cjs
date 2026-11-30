@@ -19,7 +19,9 @@ contextBridge.exposeInMainWorld('desktop', {
   // 主窗口置顶（胶囊 / 完整窗口）
   mainTop: () => ipcRenderer.invoke('win:main-top'),
   mainTopState: () => ipcRenderer.invoke('win:main-top-state'),
-  // 胶囊里展开队列：临时加高窗口
+  // 灵动岛布局：形状/停靠/尺寸/展开状态
+  islandLayout: (layout) => ipcRenderer.send('win:island-layout', layout),
+  // 兼容旧的队列展开调用
   miniExpand: (height) => ipcRenderer.send('win:mini-expand', height),
   miniHeight: () => ipcRenderer.invoke('win:mini-height')
 });

@@ -65,6 +65,8 @@ export function getSettings() {
     else settings.sources = { ...defaults.sources, ...settings.sources };
     if (!settings.effects) settings.effects = defaults.effects;
     else settings.effects = { ...defaults.effects, ...settings.effects };
+    if (!settings.island) settings.island = defaults.island;
+    else settings.island = { ...defaults.island, ...settings.island };
   }
   return settings;
 }
