@@ -62,6 +62,6 @@ cargo build --release --offline -j 4
 ## 已知风险
 
 - 岛仔是独立进程，其媒体信息来自系统 SMTC 与自身音源；本轮 Z music 本地播放的曲目不会自动同步到岛体，这是下一轮桥接的目标。
-- 官方二进制体积较大，是否随 Git 提交取决于仓库策略；未随仓库分发时按 `island/README.md` 放置到 `island/bin/`。
+- 官方 `daozai.exe` 已随仓库提交（`island/bin/Daozai-v0.6.72-windows-x64/`），但官方 zip 本体与下载缓存不入库；重新获取方式见 `island/README.md`。
 - 音频解码依赖 rodio / symphonia，个别编码可能不支持。
 - 岛仔原版设置保存在其自身目录 / `%APPDATA%\Daozai`，与 ZMusicRS 的设置相互独立。

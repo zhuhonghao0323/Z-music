@@ -16,7 +16,9 @@ island/
 └─ README.md
 ```
 
-`bin/` 由官方便携包 `Daozai-v0.6.72-windows-x64.zip` 解压得到，未做任何修改。
+`bin/` 由官方便携包 `Daozai-v0.6.72-windows-x64.zip` 解压得到，未做任何修改，并已随仓库提交（含 `daozai.exe`、`daozai-codex-adapter.exe`、`LICENSE`、`THIRD_PARTY_NOTICES.txt`）。克隆仓库后无需额外下载即可运行。
+
+> 官方 zip 本体与分块下载缓存不入库，见 `.gitignore`；如需重新获取或校验，按下面步骤操作。
 
 ## 重新获取便携包
 
