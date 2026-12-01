@@ -86,10 +86,20 @@ Z music 大面板对岛仔只做一件事：按设置启动 / 关闭官方 `daoz
 - [x] 实测：指向普通 HTTP 服务时返回「服务器返回 HTTP 404」，证明请求链路与状态码解析正常
 - [x] 单元测试：base64url / base64(Basic) / mm:ss 解析 / 曲库合并
 
+### 账号 / 登录 / 签到 / 集市 / 岛体封面
+- [x] 设置页「账号与登录」显示酷狗（昵称 · VIP）与波点（昵称 / 连接状态），可刷新
+- [x] 酷狗扫码登录：POST 取二维码 → 解码成纹理显示 → 每 2 秒轮询 → status=4 自动关闭并刷新账号
+- [x] 二维码过期显示「已过期」蒙层与「刷新二维码」
+- [x] 每日签到：酷狗领取一天 VIP + 听歌奖励，波点同步签到，结果走通知条
+- [x] 歌单集市：首页拉取推荐歌单卡片（名称 / 来源 / 类型 / 曲目数），点开为详情列表
+- [x] 详情列表可点歌播放；整单加入本地歌单需要先下载（避免把 online: 临时 id 写进曲库）
+- [x] 封面写进 SMTC 会话缩略图（DataWriter → IBuffer → InMemoryRandomAccessStream →
+      RandomAccessStreamReference），岛体显示真实专辑图
+- [x] 实测：岛体显示 Keyshia Cole 专辑封面 + `Love` + 4:15 + 剩余时间，右侧为岛仔自取歌词
+- [x] 单元测试：dataURL PNG 解码、base64 padding
+
 ## 明确不在本轮（后续微调）
 
-- 在线扫码登录、歌单集市、每日签到：接口在 Node 服务里已具备，Rust 侧尚未做交互界面
-- 封面图 → 岛体（需要把内嵌封面写进 SMTC 缩略图 `RandomAccessStreamReference`）
 - 主题 / 形态 / 大小等设置联动
 - 从源码构建岛仔（需要 MSVC Build Tools + Windows SDK，本轮直接用官方 release 二进制）
 - 酷狗 / 波点 / 网易云 / 酷我在线搜索与播放

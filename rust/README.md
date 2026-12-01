@@ -33,6 +33,14 @@ Rust 用 `BEANS_PORT=17977` 拉起 `node server.js`，再用标准库 `TcpStream
 搜索页切到「在线音源」后按关键词聚合检索，点播放会在后台线程取流、落到
 `%APPDATA%\ZMusicRS\online-cache`，再交给本地播放器——重复播放命中缓存不再下载。
 
+**账号 / 扫码登录 / 签到 / 歌单集市**（`account.rs`）：账号状态、酷狗扫码登录（拿二维码 → 每 2 秒轮询 →
+登录成功自动刷新）、每日签到（酷狗领 VIP + 波点同步）、歌单集市（推荐歌单卡片 → 详情列表 → 播放）。
+二维码是 `data:image/png;base64`，解出 PNG 后走和封面同一套图片解码，渲染成纹理显示。
+
+**封面 → 岛体**（`smtc_pub.rs`）：岛仔读的是 SMTC 会话的缩略图，所以把音频内嵌封面通过
+`DataWriter → IBuffer → InMemoryRandomAccessStream → RandomAccessStreamReference` 写进会话；
+只在封面变化时写一次。岛体因此能显示真实专辑图，而不是音符占位。
+
 **WebDAV 同步**（`webdav.rs`）：用系统自带 WinHTTP 发 `PROPFIND / MKCOL / GET / PUT`（支持 https 与
 Basic 认证，不额外依赖 TLS 库）。同步策略保守：先取远端 `library.json`，歌单按名字并集、收藏取并集，
 再推回合并结果。设置页可测试连接与立即同步，结果通过通知条反馈。
