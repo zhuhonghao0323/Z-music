@@ -1,4 +1,5 @@
 use crate::cover::Covers;
+use crate::account::ProviderStatus;
 use crate::online::OnlineSong;
 use crate::service::Service;
 use crate::tray::TrayCommand;
@@ -44,6 +45,16 @@ impl View {
 pub struct Notice {
     pub text: String,
     pub born: f64,
+}
+
+/// 扫码登录弹窗的状态。
+pub struct LoginUi {
+    pub image: Option<egui::ColorImage>,
+    pub texture: Option<egui::TextureHandle>,
+    pub key: String,
+    pub status: String,
+    pub started: Instant,
+    pub expires_in: u32,
 }
 
 /// 岛仔原版进程托管器。
@@ -252,8 +263,25 @@ pub struct ZMusicApp {
     sync_test_task: Option<Receiver<Result<String, String>>>,
     /// 托盘「显示/隐藏」用；ViewportInfo 不提供当前可见性。
     pub hidden: bool,
+    bootstrapped: bool,
     pub sync_busy: bool,
     pub sync_message: String,
+    /// 账号状态（酷狗 / 波点）。
+    pub account: ProviderStatus,
+    account_task: Option<Receiver<Result<ProviderStatus, String>>>,
+    pub login: Option<LoginUi>,
+    login_task: Option<Receiver<Result<crate::account::LoginQr, String>>>,
+    login_check_task: Option<Receiver<Result<(i64, String), String>>>,
+    login_check_at: Option<Instant>,
+    /// 歌单集市。
+    pub market: Vec<crate::account::MarketPlaylist>,
+    market_task: Option<Receiver<Result<Vec<crate::account::MarketPlaylist>, String>>>,
+    pub market_open: Option<crate::account::MarketPlaylist>,
+    pub market_songs: Vec<OnlineSong>,
+    pub market_loading: bool,
+    pub market_error: Option<String>,
+    market_songs_task: Option<Receiver<Result<(String, Vec<OnlineSong>), String>>>,
+    sign_task: Option<Receiver<String>>,
 }
 
 impl ZMusicApp {
@@ -297,8 +325,23 @@ impl ZMusicApp {
             sync_task: None,
             sync_test_task: None,
             hidden: false,
+            bootstrapped: false,
             sync_busy: false,
             sync_message: String::new(),
+            account: ProviderStatus::default(),
+            account_task: None,
+            login: None,
+            login_task: None,
+            login_check_task: None,
+            login_check_at: None,
+            market: Vec::new(),
+            market_task: None,
+            market_open: None,
+            market_songs: Vec::new(),
+            market_loading: false,
+            market_error: None,
+            market_songs_task: None,
+            sign_task: None,
         };
         app.player.set_volume(app.settings.last_volume);
         app.player.mode = PlayMode::from_key(&app.settings.play_mode);
@@ -533,7 +576,211 @@ impl ZMusicApp {
         self.sync_task = Some(rx);
     }
 
+
+    // ───────────────── 账号 / 扫码登录 / 签到 ─────────────────
+
+    pub fn refresh_account(&mut self) {
+        if !self.service.ready { return; }
+        let port = self.service.port;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || { let _ = tx.send(crate::account::status(port)); });
+        self.account_task = Some(rx);
+    }
+
+    pub fn open_login(&mut self) {
+        if !self.service.ready {
+            self.toast("音源服务还没就绪");
+            return;
+        }
+        let port = self.service.port;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || { let _ = tx.send(crate::account::kugou_qr(port)); });
+        self.login_task = Some(rx);
+        self.login_check_at = None;
+        self.login = Some(LoginUi {
+            image: None,
+            texture: None,
+            key: String::new(),
+            status: "正在获取二维码…".into(),
+            started: Instant::now(),
+            expires_in: 180,
+        });
+    }
+
+    pub fn close_login(&mut self) {
+        self.login = None;
+        self.login_task = None;
+        self.login_check_task = None;
+        self.login_check_at = None;
+    }
+
+    pub fn sign_in(&mut self) {
+        if !self.service.ready {
+            self.toast("音源服务还没就绪");
+            return;
+        }
+        let port = self.service.port;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut parts = Vec::new();
+            match crate::account::kugou_sign(port) {
+                Ok(message) => parts.push(format!("酷狗：{message}")),
+                Err(error) => parts.push(format!("酷狗：{error}")),
+            }
+            if let Ok(message) = crate::account::bodian_sign(port) {
+                parts.push(format!("波点：{message}"));
+            }
+            let _ = tx.send(parts.join("　"));
+        });
+        self.sign_task = Some(rx);
+    }
+
+    // ───────────────── 歌单集市 ─────────────────
+
+    pub fn load_market(&mut self) {
+        if !self.service.ready || self.market_task.is_some() { return; }
+        let port = self.service.port;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || { let _ = tx.send(crate::account::market(port)); });
+        self.market_task = Some(rx);
+    }
+
+    pub fn open_market(&mut self, playlist: crate::account::MarketPlaylist) {
+        if !self.service.ready {
+            self.toast("音源服务还没就绪");
+            return;
+        }
+        self.market_open = Some(playlist.clone());
+        self.market_songs.clear();
+        self.market_loading = true;
+        self.market_error = None;
+        let port = self.service.port;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::account::playlist_songs(port, &playlist.source, &playlist.id));
+        });
+        self.market_songs_task = Some(rx);
+    }
+
+    pub fn close_market(&mut self) {
+        self.market_open = None;
+        self.market_songs.clear();
+        self.market_loading = false;
+        self.market_songs_task = None;
+    }
     // ───────────────── 后台任务与托盘 ─────────────────
+
+
+    fn poll_account(&mut self) {
+        if self.service.ready && !self.bootstrapped {
+            self.bootstrapped = true;
+            self.refresh_account();
+            self.load_market();
+        }
+
+        if let Some(rx) = self.account_task.take() {
+            match rx.try_recv() {
+                Ok(Ok(status)) => self.account = status,
+                Ok(Err(error)) => self.toast(error),
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.account_task = Some(rx),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+
+        if let Some(rx) = self.login_task.take() {
+            match rx.try_recv() {
+                Ok(Ok(qr)) => {
+                    if let Some(login) = &mut self.login {
+                        login.key = qr.key;
+                        login.expires_in = qr.expires_in;
+                        login.image = crate::cover::decode_image(&qr.png);
+                        login.status = "请用酷狗 App 扫码".into();
+                        login.started = Instant::now();
+                    }
+                }
+                Ok(Err(error)) => {
+                    if let Some(login) = &mut self.login { login.status = error; }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.login_task = Some(rx),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+
+        // 每 2 秒轮询一次扫码结果
+        let poll_now = self.login.as_ref().map(|login| {
+            !login.key.is_empty() && self.login_check_at.map(|at| at.elapsed() >= Duration::from_secs(2)).unwrap_or(true)
+        }).unwrap_or(false);
+        if poll_now {
+            if let Some(login) = &self.login {
+                let key = login.key.clone();
+                let port = self.service.port;
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || { let _ = tx.send(crate::account::kugou_check(port, &key)); });
+                self.login_check_task = Some(rx);
+                self.login_check_at = Some(Instant::now());
+            }
+        }
+        if let Some(rx) = self.login_check_task.take() {
+            match rx.try_recv() {
+                Ok(Ok((status, message))) => {
+                    if status == 4 {
+                        self.close_login();
+                        self.toast("酷狗登录成功");
+                        self.refresh_account();
+                        self.load_market();
+                    } else if let Some(login) = &mut self.login {
+                        login.status = if status == 0 { "二维码已过期，点刷新".into() } else { message };
+                    }
+                }
+                Ok(Err(error)) => {
+                    if let Some(login) = &mut self.login { login.status = error; }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.login_check_task = Some(rx),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+        // 二维码过期太久就提示刷新
+        if let Some(login) = &mut self.login {
+            if login.key.is_empty() && login.status.starts_with("请用") {
+                login.status = "二维码已过期，点刷新".into();
+            }
+        }
+
+        if let Some(rx) = self.sign_task.take() {
+            match rx.try_recv() {
+                Ok(message) => {
+                    self.toast(message);
+                    self.refresh_account();
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.sign_task = Some(rx),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+
+        if let Some(rx) = self.market_task.take() {
+            match rx.try_recv() {
+                Ok(Ok(list)) => self.market = list,
+                Ok(Err(error)) => self.toast(error),
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.market_task = Some(rx),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+
+        if let Some(rx) = self.market_songs_task.take() {
+            match rx.try_recv() {
+                Ok(Ok((_name, songs))) => {
+                    self.market_songs = songs;
+                    self.market_loading = false;
+                }
+                Ok(Err(error)) => {
+                    self.market_error = Some(error);
+                    self.market_loading = false;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.market_songs_task = Some(rx),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.market_loading = false,
+            }
+        }
+    }
 
     fn poll_tasks(&mut self) {
         if let Some(rx) = self.online_task.take() {
@@ -719,6 +966,8 @@ impl ZMusicApp {
         let Some(hwnd) = window_hwnd(frame) else { return; };
         self.smtc.ensure(hwnd);
 
+        let track = self.player.current().cloned();
+        let cover = track.as_ref().and_then(|track| self.covers.raw(track));
         let snapshot = {
             let player = &self.player;
             match player.current() {
@@ -729,6 +978,7 @@ impl ZMusicApp {
                     playing: player.playing,
                     position: player.position(),
                     duration: player.duration(),
+                    cover: cover.clone(),
                 },
                 None => crate::smtc_pub::Snapshot::default(),
             }
@@ -804,6 +1054,7 @@ impl eframe::App for ZMusicApp {
         self.sync_media_session(frame);
         self.service.sync(self.settings.online_enabled);
         self.poll_tasks();
+        self.poll_account();
         self.handle_tray(ctx);
 
         // 强调色跟着当前封面走；换歌时整窗霞光会平滑过渡。
@@ -821,6 +1072,8 @@ impl eframe::App for ZMusicApp {
         if self.queue_open { ui::queue_panel(self, ctx); }
         ui::main_view(self, ctx);
         if self.lyrics_open { ui::lyrics_overlay(self, ctx); }
+        if self.login.is_some() { ui::login_overlay(self, ctx); }
+        if self.market_open.is_some() { ui::market_overlay(self, ctx); }
         ui::notices(self, ctx);
 
         self.notices.retain(|notice| self.clock - notice.born < 3.4);

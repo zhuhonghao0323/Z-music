@@ -137,11 +137,27 @@ impl Service {
 
 /// GET 一个本地接口，返回 (状态码, 响应体)。响应体已处理 Content-Length 与 chunked。
 pub fn http_get(port: u16, path: &str) -> Result<(u16, Vec<u8>), String> {
+    request(port, "GET", path, None)
+}
+
+/// 发一个本地请求；`body` 非空时按 JSON POST 发送。
+pub fn request(port: u16, method: &str, path: &str, body: Option<&str>) -> Result<(u16, Vec<u8>), String> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).map_err(|error| format!("连接音源服务失败：{error}"))?;
-    stream.set_read_timeout(Some(Duration::from_secs(20))).ok();
+    stream.set_read_timeout(Some(Duration::from_secs(40))).ok();
     stream.set_write_timeout(Some(Duration::from_secs(10))).ok();
-    let request = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept: */*\r\nConnection: close\r\n\r\n");
-    stream.write_all(request.as_bytes()).map_err(|error| format!("请求失败：{error}"))?;
+    let payload = body.unwrap_or("");
+    let head = if body.is_some() {
+        format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept: */*\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            payload.len()
+        )
+    } else {
+        format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept: */*\r\nConnection: close\r\n\r\n")
+    };
+    stream.write_all(head.as_bytes()).map_err(|error| format!("请求失败：{error}"))?;
+    if body.is_some() {
+        stream.write_all(payload.as_bytes()).map_err(|error| format!("发送请求体失败：{error}"))?;
+    }
     let mut raw = Vec::new();
     stream.read_to_end(&mut raw).map_err(|error| format!("读取响应失败：{error}"))?;
     parse_response(&raw)

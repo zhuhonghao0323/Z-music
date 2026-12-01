@@ -53,7 +53,7 @@ pub fn search(port: u16, keyword: &str, provider: &str) -> Result<Vec<OnlineSong
     Ok(songs)
 }
 
-fn parse_song(value: &Value) -> Option<OnlineSong> {
+pub(crate) fn parse_song(value: &Value) -> Option<OnlineSong> {
     let name = value.get("name").and_then(Value::as_str)?.trim().to_string();
     if name.is_empty() { return None; }
     let id = value

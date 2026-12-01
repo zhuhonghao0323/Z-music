@@ -400,6 +400,47 @@ fn home(app: &mut ZMusicApp, ui: &mut egui::Ui, palette: &Palette) {
     }
 
     ui.add_space(20.0);
+    section_title(ui, palette, "歌单集市", Some("来自在线平台"));
+    if app.market.is_empty() {
+        ui.horizontal(|ui| {
+            if chip(ui, palette, "加载推荐歌单", false).clicked() {
+                app.load_market();
+            }
+            ui.add_space(8.0);
+            label(ui, if app.service.ready { "点左侧按钮拉取推荐" } else { "需要先启用在线音源" }, 10.5, palette.text_faint);
+        });
+    } else {
+        let list = app.market.clone();
+        let mut open = None;
+        ui.horizontal(|ui| {
+            for playlist in list.iter().take(5) {
+                let (card, response) = ui.allocate_exact_size(Vec2::new(168.0, 92.0), Sense::click());
+                let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.14);
+                ui.painter().rect_filled(card, CornerRadius::same(14), if hover > 0.01 {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, if palette.dark { 26 } else { 210 })
+                } else {
+                    palette.glass
+                });
+                ui.painter().rect_stroke(card, CornerRadius::same(14), Stroke::new(1.0_f32, palette.glass_edge), StrokeKind::Inside);
+                ui.painter().text(Pos2::new(card.left() + 12.0, card.top() + 18.0), egui::Align2::LEFT_CENTER, elide(ui, &playlist.name, 12.5, 140.0), FontId::proportional(12.5), palette.text);
+                let kind = if playlist.kind == "toplist" { "榜单" } else { "歌单" };
+                let meta = if playlist.song_count > 0 {
+                    format!("{} · {kind} · {} 首", playlist.source, playlist.song_count)
+                } else {
+                    format!("{} · {kind}", playlist.source)
+                };
+                ui.painter().text(Pos2::new(card.left() + 12.0, card.top() + 40.0), egui::Align2::LEFT_CENTER, elide(ui, &meta, 10.5, 140.0), FontId::proportional(10.5), palette.text_faint);
+                ui.painter().text(Pos2::new(card.left() + 12.0, card.bottom() - 18.0), egui::Align2::LEFT_CENTER, elide(ui, &playlist.creator, 10.0, 140.0), FontId::proportional(10.0), palette.text_faint);
+                if response.clicked() { open = Some(playlist.clone()); }
+                ui.add_space(12.0);
+            }
+        });
+        if let Some(playlist) = open {
+            app.open_market(playlist);
+        }
+    }
+
+    ui.add_space(20.0);
     section_title(ui, palette, "我喜欢的音乐", Some("收藏"));
     let favorites: Vec<Track> = app.favorite_tracks().into_iter().take(5).collect();
     if favorites.is_empty() {
@@ -893,6 +934,53 @@ fn settings(app: &mut ZMusicApp, ui: &mut egui::Ui, palette: &Palette) {
         label(ui, "播放的在线歌曲会缓存到 %APPDATA%\\ZMusicRS\\online-cache，重复播放不再下载。", 10.5, palette.text_faint);
     });
 
+    let kugou_state = if app.account.kugou_logged_in {
+        let name = if app.account.kugou_name.is_empty() { String::new() } else { format!(" · {}", app.account.kugou_name) };
+        let vip = if app.account.kugou_vip { " · VIP" } else { "" };
+        format!("已登录{name}{vip}")
+    } else {
+        "未登录".into()
+    };
+    let bodian_state = if app.account.bodian_logged_in {
+        let name = if app.account.bodian_name.is_empty() { String::new() } else { format!(" · {}", app.account.bodian_name) };
+        format!("已登录{name}")
+    } else if app.account.bodian_connected {
+        "已连接 · 未登录".into()
+    } else {
+        "未连接".into()
+    };
+    settings_card(ui, palette, "账号与登录", |ui| {
+        ui.horizontal(|ui| {
+            label(ui, "酷狗", 11.5, palette.text_dim);
+            ui.add_space(8.0);
+            let color = if app.account.kugou_logged_in { palette.text } else { palette.text_faint };
+            label(ui, &kugou_state, 11.5, color);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if chip(ui, palette, "刷新", false).clicked() {
+                    app.refresh_account();
+                }
+                if chip(ui, palette, if app.account.kugou_logged_in { "重新登录" } else { "扫码登录" }, true).clicked() {
+                    app.open_login();
+                }
+            });
+        });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            label(ui, "波点", 11.5, palette.text_dim);
+            ui.add_space(8.0);
+            let color = if app.account.bodian_logged_in { palette.text } else { palette.text_faint };
+            label(ui, &bodian_state, 11.5, color);
+        });
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if chip(ui, palette, "每日签到", true).clicked() {
+                app.sign_in();
+            }
+            ui.add_space(8.0);
+            label(ui, "酷狗领取一天 VIP、听歌奖励；波点同步签到", 10.5, palette.text_faint);
+        });
+    });
+
     settings_card(ui, palette, "WebDAV 同步", |ui| {
         label(ui, "把曲库、歌单与收藏同步到自己的 WebDAV（坚果云、群晖等）。合并策略：歌单按名字并集，收藏取并集。", 11.0, palette.text_dim);
         ui.add_space(10.0);
@@ -1344,6 +1432,168 @@ pub fn lyrics_overlay(app: &mut ZMusicApp, ctx: &egui::Context) {
                     app.player.seek_to(time);
                 }
             });
+        });
+}
+
+// ───────────────────────────── 扫码登录 ─────────────────────────────
+
+pub fn login_overlay(app: &mut ZMusicApp, ctx: &egui::Context) {
+    let palette = app.palette();
+    if let Some(login) = app.login.as_mut() {
+        if login.texture.is_none() {
+            if let Some(image) = login.image.clone() {
+                login.texture = Some(ctx.load_texture("kugou-qr", image, egui::TextureOptions::LINEAR));
+            }
+        }
+    }
+    let Some(login) = &app.login else { return };
+    let status = login.status.clone();
+    let texture = login.texture.clone();
+    let expired = status.contains("过期");
+
+    egui::Area::new(egui::Id::new("login-overlay"))
+        .fixed_pos(Pos2::ZERO)
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            let screen = ctx.screen_rect();
+            ui.painter().rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(6, 6, 9, 210));
+            let card = Rect::from_center_size(screen.center(), Vec2::new(380.0, 486.0));
+            theme::glass_surface(ui.painter(), card, 22.0, &palette, true);
+
+            ui.painter().text(Pos2::new(card.center().x, card.top() + 34.0), egui::Align2::CENTER_CENTER, "扫码登录酷狗", FontId::proportional(17.0), palette.text);
+            ui.painter().text(Pos2::new(card.center().x, card.top() + 56.0), egui::Align2::CENTER_CENTER, "登录后可用会员曲库与更高音质", FontId::proportional(10.5), palette.text_faint);
+
+            let qr = Rect::from_center_size(Pos2::new(card.center().x, card.top() + 214.0), Vec2::splat(236.0));
+            ui.painter().rect_filled(qr.expand(8.0), CornerRadius::same(14), Color32::from_rgb(248, 246, 242));
+            match texture {
+                Some(texture) => {
+                    ui.put(qr, egui::Image::new((texture.id(), qr.size())).corner_radius(CornerRadius::same(10)));
+                }
+                None => {
+                    ui.painter().text(qr.center(), egui::Align2::CENTER_CENTER, "二维码加载中…", FontId::proportional(13.0), Color32::from_rgb(90, 90, 96));
+                }
+            }
+            if expired {
+                ui.painter().rect_filled(qr, CornerRadius::same(10), Color32::from_rgba_unmultiplied(12, 12, 16, 190));
+                ui.painter().text(qr.center(), egui::Align2::CENTER_CENTER, "已过期", FontId::proportional(16.0), Color32::WHITE);
+            }
+
+            let status_color = if expired { palette.accent } else { palette.text_dim };
+            ui.painter().text(Pos2::new(card.center().x, card.top() + 348.0), egui::Align2::CENTER_CENTER, &status, FontId::proportional(12.0), status_color);
+
+            // 底部按钮：刷新 / 关闭
+            let refresh = Rect::from_center_size(Pos2::new(card.center().x - 62.0, card.bottom() - 42.0), Vec2::new(104.0, 32.0));
+            let close = Rect::from_center_size(Pos2::new(card.center().x + 62.0, card.bottom() - 42.0), Vec2::new(104.0, 32.0));
+            let refresh_response = ui.interact(refresh, ui.id().with("login-refresh"), Sense::click());
+            let close_response = ui.interact(close, ui.id().with("login-close"), Sense::click());
+            ui.painter().rect_filled(refresh, CornerRadius::same(10), palette.accent);
+            ui.painter().text(refresh.center(), egui::Align2::CENTER_CENTER, "刷新二维码", FontId::proportional(12.0), palette.accent_text);
+            ui.painter().rect_filled(close, CornerRadius::same(10), Color32::from_rgba_unmultiplied(255, 255, 255, if palette.dark { 18 } else { 200 }));
+            ui.painter().rect_stroke(close, CornerRadius::same(10), Stroke::new(1.0_f32, palette.glass_edge), StrokeKind::Inside);
+            ui.painter().text(close.center(), egui::Align2::CENTER_CENTER, "关闭", FontId::proportional(12.0), palette.text);
+
+            if refresh_response.clicked() { app.open_login(); }
+            if close_response.clicked() { app.close_login(); }
+
+            let scrim = ui.interact(screen, ui.id().with("login-scrim"), Sense::click());
+            if scrim.clicked() {
+                if let Some(pos) = scrim.interact_pointer_pos() {
+                    if !card.contains(pos) { app.close_login(); }
+                }
+            }
+        });
+}
+
+// ───────────────────────────── 歌单集市详情 ─────────────────────────────
+
+pub fn market_overlay(app: &mut ZMusicApp, ctx: &egui::Context) {
+    let palette = app.palette();
+    let Some(playlist) = app.market_open.clone() else { return };
+
+    egui::Area::new(egui::Id::new("market-overlay"))
+        .fixed_pos(Pos2::ZERO)
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            let screen = ctx.screen_rect();
+            ui.painter().rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(6, 6, 9, 205));
+            let card = Rect::from_center_size(
+                screen.center(),
+                Vec2::new((screen.width() - 200.0).min(760.0), (screen.height() - 150.0).min(600.0)),
+            );
+            theme::glass_surface(ui.painter(), card, 22.0, &palette, true);
+
+            let close = Rect::from_min_size(Pos2::new(card.right() - 46.0, card.top() + 16.0), Vec2::splat(28.0));
+            let close_response = ui.interact(close, ui.id().with("market-close"), Sense::click());
+            icons::icon(ui.painter(), Icon::Close, close.center(), 14.0, if close_response.hovered() { palette.text } else { palette.text_faint }, 1.6);
+            if close_response.clicked() { app.close_market(); }
+
+            ui.painter().text(Pos2::new(card.left() + 26.0, card.top() + 32.0), egui::Align2::LEFT_CENTER, elide(ui, &playlist.name, 17.0, card.width() - 90.0), FontId::proportional(17.0), palette.text);
+            let meta = format!("{} · {} · {} 首", playlist.source, if playlist.creator.is_empty() { "在线歌单" } else { &playlist.creator }, app.market_songs.len());
+            ui.painter().text(Pos2::new(card.left() + 26.0, card.top() + 56.0), egui::Align2::LEFT_CENTER, meta, FontId::proportional(10.5), palette.text_faint);
+
+            // 操作按钮
+            let play_all = Rect::from_min_size(Pos2::new(card.left() + 26.0, card.top() + 74.0), Vec2::new(96.0, 30.0));
+            let add_all = Rect::from_min_size(Pos2::new(card.left() + 132.0, card.top() + 74.0), Vec2::new(120.0, 30.0));
+            let play_response = ui.interact(play_all, ui.id().with("market-play-all"), Sense::click());
+            let add_response = ui.interact(add_all, ui.id().with("market-add-all"), Sense::click());
+            ui.painter().rect_filled(play_all, CornerRadius::same(9), palette.accent);
+            ui.painter().text(play_all.center(), egui::Align2::CENTER_CENTER, "播放全部", FontId::proportional(11.5), palette.accent_text);
+            ui.painter().rect_filled(add_all, CornerRadius::same(9), Color32::from_rgba_unmultiplied(255, 255, 255, if palette.dark { 18 } else { 200 }));
+            ui.painter().rect_stroke(add_all, CornerRadius::same(9), Stroke::new(1.0_f32, palette.glass_edge), StrokeKind::Inside);
+            ui.painter().text(add_all.center(), egui::Align2::CENTER_CENTER, "整单加入本地歌单", FontId::proportional(11.5), palette.text);
+
+            let songs = app.market_songs.clone();
+            if play_response.clicked() && !songs.is_empty() {
+                app.play_online(songs[0].clone());
+            }
+            if add_response.clicked() {
+                let Some(target) = app.selected_playlist.clone() else {
+                    app.toast("先在左侧选择一个歌单");
+                    return;
+                };
+                // 在线歌曲要落盘之后才有本地 id，这里先建歌单条目占位没有意义；
+                // 改为提示按单曲加入，避免把 online: 的临时 id 写进曲库。
+                let _ = target;
+                app.toast("请先播放一次（下载后）再单曲加入歌单");
+            }
+
+            // 歌曲列表
+            let list_rect = Rect::from_min_max(
+                Pos2::new(card.left() + 26.0, card.top() + 118.0),
+                Pos2::new(card.right() - 26.0, card.bottom() - 20.0),
+            );
+            let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list_rect).layout(Layout::top_down(Align::LEFT)));
+            if app.market_loading {
+                label(&mut list_ui, "正在读取歌单…", 12.0, palette.text_dim);
+            } else if let Some(error) = &app.market_error {
+                label(&mut list_ui, error, 12.0, palette.accent);
+            } else if songs.is_empty() {
+                label(&mut list_ui, "这个歌单没有可播放的歌曲", 12.0, palette.text_faint);
+            } else {
+                let mut play: Option<crate::online::OnlineSong> = None;
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut list_ui, |ui| {
+                    for (index, song) in songs.iter().enumerate() {
+                        let (row, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), Sense::click());
+                        let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+                        if hover > 0.01 {
+                            ui.painter().rect_filled(row, CornerRadius::same(8), Color32::from_white_alpha((hover * if palette.dark { 18.0 } else { 120.0 }) as u8));
+                        }
+                        ui.painter().text(Pos2::new(row.left() + 8.0, row.center().y), egui::Align2::LEFT_CENTER, format!("{:02}", index + 1), FontId::proportional(10.0), palette.text_faint);
+                        ui.painter().text(Pos2::new(row.left() + 36.0, row.center().y - 7.0), egui::Align2::LEFT_CENTER, elide(ui, &song.name, 12.0, row.width() - 180.0), FontId::proportional(12.0), palette.text);
+                        ui.painter().text(Pos2::new(row.left() + 36.0, row.center().y + 8.0), egui::Align2::LEFT_CENTER, elide(ui, &song.artist, 10.0, row.width() - 180.0), FontId::proportional(10.0), palette.text_faint);
+                        ui.painter().text(Pos2::new(row.right() - 10.0, row.center().y), egui::Align2::RIGHT_CENTER, fmt_time(song.duration), FontId::proportional(10.0), palette.text_faint);
+                        if response.clicked() { play = Some(song.clone()); }
+                    }
+                });
+                if let Some(song) = play { app.play_online(song); }
+            }
+
+            let scrim = ui.interact(screen, ui.id().with("market-scrim"), Sense::click());
+            if scrim.clicked() {
+                if let Some(pos) = scrim.interact_pointer_pos() {
+                    if !card.contains(pos) { app.close_market(); }
+                }
+            }
         });
 }
 

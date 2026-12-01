@@ -19,6 +19,7 @@ const MAX_SIDE: u32 = 320;
 pub struct Covers {
     textures: HashMap<String, Option<TextureHandle>>,
     accents: HashMap<String, Option<Color32>>,
+    raw: HashMap<String, Option<std::sync::Arc<Vec<u8>>>>,
     hits: usize,
 }
 
@@ -38,6 +39,16 @@ impl Covers {
         loaded
     }
 
+    /// 封面原始字节：发布 SMTC 缩略图时用（岛体读的是会话缩略图）。
+    pub fn raw(&mut self, track: &Track) -> Option<std::sync::Arc<Vec<u8>>> {
+        if let Some(cached) = self.raw.get(&track.path) {
+            return cached.clone();
+        }
+        let bytes = read_picture(&track.path).map(std::sync::Arc::new);
+        self.raw.insert(track.path.clone(), bytes.clone());
+        bytes
+    }
+
     /// 封面主色：用于背景霞光与强调色。没有封面时返回 None，由调用方回退到品牌琥珀色。
     pub fn accent(&mut self, track: &Track) -> Option<Color32> {
         if let Some(cached) = self.accents.get(&track.path) {
@@ -47,6 +58,25 @@ impl Covers {
         self.accents.insert(track.path.clone(), accent);
         accent
     }
+}
+
+/// 读出音频文件里的封面原始字节（JPEG / PNG）。
+fn read_picture(path: &str) -> Option<Vec<u8>> {
+    let file = Path::new(path);
+    if !file.is_file() { return None; }
+    let tagged = Probe::open(file).ok()?.read().ok()?;
+    let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
+    Some(tag.pictures().first()?.data().to_vec())
+}
+
+/// 任意图片字节 → egui 纹理用的 ColorImage（二维码等也走这里）。
+pub fn decode_image(bytes: &[u8]) -> Option<egui::ColorImage> {
+    let image = image::load_from_memory(bytes).ok()?;
+    let thumb = image.thumbnail(MAX_SIDE, MAX_SIDE).to_rgba8();
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        [thumb.width() as usize, thumb.height() as usize],
+        thumb.as_raw(),
+    ))
 }
 
 fn load_cover(path: &str) -> Option<(egui::ColorImage, Color32)> {

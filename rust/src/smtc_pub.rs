@@ -18,6 +18,7 @@
 //! - 回调里只往 channel 里塞命令，不碰播放器状态，杜绝跨线程数据竞争。
 
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,7 @@ use windows::Media::{
     SystemMediaTransportControlsButtonPressedEventArgs, SystemMediaTransportControlsTimelineProperties,
 };
 use windows::Win32::Foundation::HWND;
+use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream, RandomAccessStreamReference};
 use windows::Win32::System::WinRT::{
     ISystemMediaTransportControlsInterop, RoInitialize, RO_INIT_MULTITHREADED,
 };
@@ -53,6 +55,8 @@ pub struct Snapshot {
     pub playing: bool,
     pub position: f64,
     pub duration: f64,
+    /// 封面原始字节；岛体读的是 SMTC 会话缩略图，所以必须写进会话。
+    pub cover: Option<Arc<Vec<u8>>>,
 }
 
 impl Snapshot {
@@ -270,8 +274,9 @@ fn worker(
 
     let _ = ready.send(Ok(()));
 
+    let mut last_cover: Option<usize> = None;
     while let Ok(snapshot) = meta_rx.recv() {
-        apply(&controls, &snapshot);
+        apply(&controls, &snapshot, &mut last_cover);
     }
 
     if let Some(token) = token {
@@ -283,7 +288,27 @@ fn worker(
     let _ = controls.SetPlaybackStatus(MediaPlaybackStatus::Closed);
 }
 
-fn apply(controls: &SystemMediaTransportControls, snapshot: &Snapshot) {
+/// 把封面写进会话缩略图。岛仔的 `read_artwork` 读的就是这里。
+fn apply_thumbnail(updater: &windows::Media::SystemMediaTransportControlsDisplayUpdater, bytes: &[u8]) -> bool {
+    let result = (|| -> windows::core::Result<()> {
+        // DataWriter 只负责把字节封成 IBuffer；真正的随机访问流要自己建，
+        // 这样 Seek(0) 与 CreateFromStream 都在同一个 IRandomAccessStream 上。
+        let writer = DataWriter::new()?;
+        writer.WriteBytes(bytes)?;
+        let buffer = writer.DetachBuffer()?;
+        let stream = InMemoryRandomAccessStream::new()?;
+        let output = stream.GetOutputStreamAt(0)?;
+        output.WriteAsync(&buffer)?.get()?;
+        output.FlushAsync()?.get()?;
+        stream.Seek(0)?;
+        let reference = RandomAccessStreamReference::CreateFromStream(&stream)?;
+        updater.SetThumbnail(&reference)?;
+        Ok(())
+    })();
+    result.is_ok()
+}
+
+fn apply(controls: &SystemMediaTransportControls, snapshot: &Snapshot, last_cover: &mut Option<usize>) {
     let empty = snapshot.title.trim().is_empty();
     if empty {
         let _ = controls.SetPlaybackStatus(MediaPlaybackStatus::Stopped);
@@ -296,6 +321,14 @@ fn apply(controls: &SystemMediaTransportControls, snapshot: &Snapshot) {
             let _ = music.SetTitle(&HSTRING::from(snapshot.title.as_str()));
             let _ = music.SetArtist(&HSTRING::from(snapshot.artist.as_str()));
             let _ = music.SetAlbumTitle(&HSTRING::from(snapshot.album.as_str()));
+        }
+        if let Some(cover) = &snapshot.cover {
+            let id = Arc::as_ptr(cover) as usize;
+            if *last_cover != Some(id) {
+                if apply_thumbnail(&updater, cover) {
+                    *last_cover = Some(id);
+                }
+            }
         }
         let _ = updater.Update();
     }
