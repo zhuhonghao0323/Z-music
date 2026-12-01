@@ -62,9 +62,23 @@ Windows 上默认使用 `x86_64-pc-windows-gnu`，`.cargo/config.toml` 已指向
 WinRT 对象与事件回调放在独立 MTA 线程，主线程只发快照（元数据变化立即发、进度按 700ms 节流）与收命令，
 两边通过 channel 通信，不共享可变状态。`island.enabled = false` 时停止发布，避免留下幽灵会话。
 
+### 本地歌词
+
+岛仔查词顺序是「本地缓存 → 网易云 → QQ 音乐 → LRCLIB」，缓存文件是
+`%APPDATA%\Daozai\lyrics\{fnv1a(title|artist|duration)}.lrc`（见其 `src/lyrics.rs` 的 `cache_path()`）。
+Z music 按同一套归一化规则与哈希写入本地 LRC，岛体就能显示本地歌词；同时清掉岛仔可能留下的
+同名 `.none`（它把「确认没有歌词」记 7 天，不清掉会让缓存永远被跳过）。实现见 `rust/src/island_lyrics.rs`。
+
+### 音量
+
+岛仔的音量按钮改的是**进程音频会话**（`ISimpleAudioVolume`），并按 `xxx.exe` 形式的来源名匹配进程。
+所以 Z music 把播放器增益固定为 1.0，改用 `rust/src/session_volume.rs` 读写自己那条会话：
+岛体调音量 → 我们会话变了 → 每 400ms 读回并同步到滑块与设置；我们调滑块 → 写入会话 → 岛体读到的也是新值。
+两端始终是同一份状态，不会被乘两次。
+
 ## 后续微调（本轮不做）
 
-歌词与封面推送到岛体、岛仔音量反控 Z music、主题 / 形态 / 大小联动。说明见 `ACCEPTANCE.md`。
+封面图推送到岛体（需要把内嵌封面写进 SMTC 缩略图）、主题 / 形态 / 大小联动。说明见 `ACCEPTANCE.md`。
 
 ## 未实现（后续阶段）
 

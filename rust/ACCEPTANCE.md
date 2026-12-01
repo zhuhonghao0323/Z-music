@@ -46,10 +46,25 @@ Z music 大面板对岛仔只做一件事：按设置启动 / 关闭官方 `daoz
 - [x] 关闭岛仔（`island.enabled = false`）时停止发布会话，避免任务栏/音量浮层留下点了没反应的幽灵会话
 - [x] 桥接线程与 UI 线程完全解耦：WinRT 对象与事件回调在独立 MTA 线程，主线程只发快照、收命令
 
+### 本地歌词与音量（Z music ↔ 岛仔）
+两处都走岛仔自己的既有机制，没有改它一行代码：
+
+- **歌词**：岛仔查词先读 `%APPDATA%\Daozai\lyrics\{fnv1a(title|artist|duration)}.lrc`（`src/lyrics.rs::cache_path()`）。
+  Z music 用同一归一化（只留字母数字、转小写）与同一 FNV-1a 8 字节哈希写入本地 LRC，并清掉同名 `.none` 负缓存。
+- **音量**：岛仔按 `xxx.exe` 形式的来源名匹配进程会话（`src/music_volume.rs::executable()`）。
+  Z music 把播放器增益固定为 1.0，读写自己那条 `ISimpleAudioVolume` 会话，两端共享同一份音量。
+
+- [x] 歌词缓存键与岛仔完全一致：`demo|未知艺术家|3` → `d6c3635132fb9951`，与岛仔先前写下的 `.none` 文件名相同
+- [x] 启动后 `.none` 被清除、`.lrc` 写入 `[00:00.000]Z music Rust 重构` / `[00:01.500]灵动岛测试音轨`
+- [x] 岛体显示本地歌词（截图见 `screenshots/lyrics-island2.png`）
+- [x] 岛体音量控件读到 Z music 的音量（初始 80%，来自 `settings.last_volume`）
+- [x] 岛体拖到 35% → Z music 读回并落盘 `last_volume = 0.35`
+- [x] 大面板拖到 90% → 岛体音量控件显示 90%
+- [x] 两端一致不会相乘：播放器 sink 增益固定 1.0，音量只由会话说算
+
 ## 明确不在本轮（后续微调）
 
-- 歌词与封面图 → 岛体（岛体歌词页目前显示「未找到匹配歌词」，需要额外推 `MusicDisplayProperties` 之外的通道）
-- 岛仔音量 / 静音反控 Z music（岛仔走的是 Core Audio 进程音量，不是 SMTC）
+- 封面图 → 岛体（需要把内嵌封面写进 SMTC 缩略图 `RandomAccessStreamReference`）
 - 主题 / 形态 / 大小等设置联动
 - 从源码构建岛仔（需要 MSVC Build Tools + Windows SDK，本轮直接用官方 release 二进制）
 - 酷狗 / 波点 / 网易云 / 酷我在线搜索与播放
