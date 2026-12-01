@@ -34,16 +34,31 @@ Z music 大面板对岛仔只做一件事：按设置启动 / 关闭官方 `daoz
 - [ ] 界面上**不再出现自研岛窗口**：源码中已删除 `rust/src/island.rs`、`rust/src/shape.rs`，`main.rs` 不再声明这两个模块
 - [ ] 岛体交互（刘海 / 胶囊、吸附、悬停展开、移开收起、图钉固定、拖动变形）由岛仔原版自行验证，Z music 不干预
 
+### 媒体会话桥接（Z music ↔ 岛仔）
+实现方式：Z music 通过 `ISystemMediaTransportControlsInterop::GetForWindow` 把主窗口发布成 **Windows 标准媒体会话**；
+岛仔原版订阅的就是 `GlobalSystemMediaTransportControlsSessionManager`，因此**不需要给 `daozai.exe` 打任何补丁**，
+桥接完全落在 `rust/src/smtc_pub.rs`。
+
+- [x] 岛体显示当前曲目：标题 `demo`、歌手（无标签时回退「未知艺术家」）
+- [x] 岛体显示正确总时长与进度（`demo.wav` 3 秒：`00:03 / -00:00` 随播放变化）
+- [x] 岛体播放/暂停按钮能反控 Z music（点暂停后 Z music 底栏同步为播放三角）
+- [x] 岛体点击 / 拖动进度条能反控 Z music（`PlaybackPositionChangeRequested` → `Player::seek_to`）
+- [x] 关闭岛仔（`island.enabled = false`）时停止发布会话，避免任务栏/音量浮层留下点了没反应的幽灵会话
+- [x] 桥接线程与 UI 线程完全解耦：WinRT 对象与事件回调在独立 MTA 线程，主线程只发快照、收命令
+
 ## 明确不在本轮（后续微调）
 
-- Z music 当前曲目 / 播放状态 / 进度 / 歌词 / 封面 → 岛仔 `smtc::Shared` 的状态桥接
-- 岛仔播放控制反向控制 Z music
+- 歌词与封面图 → 岛体（岛体歌词页目前显示「未找到匹配歌词」，需要额外推 `MusicDisplayProperties` 之外的通道）
+- 岛仔音量 / 静音反控 Z music（岛仔走的是 Core Audio 进程音量，不是 SMTC）
 - 主题 / 形态 / 大小等设置联动
 - 从源码构建岛仔（需要 MSVC Build Tools + Windows SDK，本轮直接用官方 release 二进制）
 - 酷狗 / 波点 / 网易云 / 酷我在线搜索与播放
 - WebDAV 双向同步、播放页可视化特效、插件集市
 
-> 后续桥接的正确注入点：岛仔 `src/smtc.rs` 的 `spawn_poller` 里 `netease/ bodian / kuwo` 的 native 来源链与 `choose_media` / `media_rank`，或复用 `src/plugin_notice.rs` 的 TCP + JSON 行协议。**不要另起线程直接写 `Shared`**，会被 poller 每轮 `*cur = np` 覆盖。
+> 桥接为什么不用改岛仔：`vendor/xiaotang-daozai/src/smtc.rs` 的 `query_system()` 会枚举系统全部媒体会话并按 `media_rank()` 选取，
+> `control()` 对未知来源也走 `TryTogglePlayPauseAsync` / `TrySkipNextAsync` / `TryChangePlaybackPositionAsync`。
+> 所以把 Z music 变成一个标准会话即可双向互通；若将来要绕过 SMTC 直连，再考虑 `spawn_poller` 的 native 来源链或 `plugin_notice.rs` 的 TCP + JSON 协议，
+> **不要另起线程直接写 `Shared`**，会被 poller 每轮 `*cur = np` 覆盖。
 
 ## 验收方式
 
@@ -61,7 +76,7 @@ cargo build --release --offline -j 4
 
 ## 已知风险
 
-- 岛仔是独立进程，其媒体信息来自系统 SMTC 与自身音源；本轮 Z music 本地播放的曲目不会自动同步到岛体，这是下一轮桥接的目标。
+- 岛仔是独立进程。桥接依赖 Windows SMTC：若系统里同时有网易云 / 酷狗等在**播放**，岛仔会按 `media_rank`（音乐+正在播放优先）择一显示，这不是 Z music 的 bug。
 - 官方 `daozai.exe` 已随仓库提交（`island/bin/Daozai-v0.6.72-windows-x64/`），但官方 zip 本体与下载缓存不入库；重新获取方式见 `island/README.md`。
-- 音频解码依赖 rodio / symphonia，个别编码可能不支持。
+- 音频解码依赖 rodio / symphonia，个别编码可能不支持；无标签文件（尤其裸 WAV）的时长靠解码器 / WAV 头回退推算。
 - 岛仔原版设置保存在其自身目录 / `%APPDATA%\Daozai`，与 ZMusicRS 的设置相互独立。

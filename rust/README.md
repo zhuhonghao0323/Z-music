@@ -51,9 +51,20 @@ Windows 上默认使用 `x86_64-pc-windows-gnu`，`.cargo/config.toml` 已指向
 - 开关写入 `%APPDATA%\ZMusicRS\settings.json` 的 `island.enabled`；退出 Z music 时子进程自动回收
 - 启动失败按 6 秒节流重试，并在设置页显示原因（例如未找到便携包）
 
+## 状态桥接（Z music ↔ 岛仔）
+
+大面板会把当前曲目发布成 **Windows 标准媒体会话（SMTC）**，岛仔原版订阅的正是系统媒体会话，所以：
+
+- 岛体自动显示标题 / 歌手 / 播放状态 / 进度，不用改 `daozai.exe` 一行代码；
+- 岛体上的播放 / 暂停 / 上一首 / 下一首 / 拖动进度会以 SMTC 事件回到 Z music 并驱动 `Player`。
+
+实现见 `rust/src/smtc_pub.rs`：`ISystemMediaTransportControlsInterop::GetForWindow` 取窗口的媒体控件，
+WinRT 对象与事件回调放在独立 MTA 线程，主线程只发快照（元数据变化立即发、进度按 700ms 节流）与收命令，
+两边通过 channel 通信，不共享可变状态。`island.enabled = false` 时停止发布，避免留下幽灵会话。
+
 ## 后续微调（本轮不做）
 
-Z music 播放状态 → 岛仔 `smtc::Shared` 桥接、岛仔播放控制反控 Z music、主题 / 形态 / 大小联动。正确注入点见 `ACCEPTANCE.md`。
+歌词与封面推送到岛体、岛仔音量反控 Z music、主题 / 形态 / 大小联动。说明见 `ACCEPTANCE.md`。
 
 ## 未实现（后续阶段）
 
