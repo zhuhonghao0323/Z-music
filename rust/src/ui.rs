@@ -290,6 +290,7 @@ fn settings(app: &mut ZMusicApp, ui: &mut egui::Ui) {
         ui.label(RichText::new("灵动岛 · 岛仔原版").size(14.0).strong());
         ui.label(RichText::new("岛体形态（刘海 / 胶囊）、贴边吸附、悬停展开、图钉、拖动变形等全部由岛仔原版管理，Z music 只负责启动与关闭；岛仔自身的设置请在其托盘菜单中调整。").size(11.0).color(text_dim(ui)));
         ui.label(RichText::new("当前曲目、播放状态与进度会作为 Windows 媒体会话自动同步到岛体，岛上的播放/暂停/切歌/拖进度可直接操作 Z music。").size(11.0).color(text_dim(ui)));
+        ui.label(RichText::new("本地 LRC 会按岛仔的缓存规则写入其歌词目录，岛体直接显示本地歌词；音量与岛体共用同一条音频会话，两边滑块始终一致。").size(11.0).color(text_dim(ui)));
         ui.add_space(8.0);
         if ui.checkbox(&mut app.settings.island.enabled, "启动 Z music 时自动启用岛仔").changed() {
             app.settings_dirty = true;

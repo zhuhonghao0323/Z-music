@@ -197,6 +197,8 @@ pub struct ZMusicApp {
     pub settings_dirty: bool,
     pub library_dirty: bool,
     pub lyrics_track: String,
+    /// 已经写进岛仔歌词缓存的「歌名|歌手|时长」键，避免每帧重复写盘。
+    pub island_lyrics_key: String,
 }
 
 impl ZMusicApp {
@@ -219,6 +221,7 @@ impl ZMusicApp {
             settings_dirty: false,
             library_dirty: false,
             lyrics_track: String::new(),
+            island_lyrics_key: String::new(),
         };
         app.player.set_volume(app.settings.last_volume);
         app.player.mode = PlayMode::from_key(&app.settings.play_mode);
@@ -348,6 +351,22 @@ impl ZMusicApp {
         };
         self.smtc.publish(&snapshot);
 
+        // 本地 LRC 直接写进岛仔的歌词缓存：岛仔查词顺序是「本地缓存 → 在线」，
+        // 这样没有在线歌词的本地曲目（自己录的、冷门歌）也能在岛上显示歌词。
+        if !self.lyrics.lines.is_empty() {
+            let key = format!("{}|{}|{:.0}", snapshot.title, snapshot.artist, snapshot.duration);
+            if self.island_lyrics_key != key
+                && crate::island_lyrics::publish(
+                    &snapshot.title,
+                    &snapshot.artist,
+                    snapshot.duration,
+                    &self.lyrics,
+                )
+            {
+                self.island_lyrics_key = key;
+            }
+        }
+
         if let Some(error) = self.smtc.take_error() {
             self.toast(error);
         }
@@ -386,6 +405,13 @@ impl ZMusicApp {
 impl eframe::App for ZMusicApp {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.player.tick();
+        self.player.sync_external_volume();
+        // 岛仔的音量按钮改的是本进程的音频会话，和我们写回的是同一份状态，
+        // 把读回来的音量落到设置里，重启后保持一致。
+        if (self.player.volume - self.settings.last_volume).abs() > 0.011 {
+            self.settings.last_volume = self.player.volume;
+            self.settings_dirty = true;
+        }
         self.sync_lyrics(false);
         let desired = self.settings.island.enabled;
         let exe_override = self.settings.island.executable.clone();

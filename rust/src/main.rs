@@ -1,8 +1,10 @@
 mod app;
+mod island_lyrics;
 mod library;
 mod lyrics;
 mod model;
 mod player;
+mod session_volume;
 mod smtc_pub;
 mod store;
 mod ui;

@@ -5,7 +5,7 @@ use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink};
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub struct Player {
     _stream: Option<OutputStream>,
@@ -17,6 +17,9 @@ pub struct Player {
     pub volume: f32,
     pub mode: PlayMode,
     started: bool,
+    /// 音量是否由系统音频会话承载（岛仔改的就是它）。
+    session_volume: bool,
+    last_volume_sync: Option<Instant>,
 }
 
 impl Default for Player {
@@ -28,7 +31,11 @@ impl Default for Player {
 impl Player {
     pub fn new() -> Self {
         let (stream, handle) = OutputStream::try_default().ok().unzip();
-        Self { _stream: stream, handle, sink: None, queue: Vec::new(), index: 0, playing: false, volume: 0.8, mode: PlayMode::Sequential, started: false }
+        Self {
+            _stream: stream, handle, sink: None, queue: Vec::new(), index: 0,
+            playing: false, volume: 0.8, mode: PlayMode::Sequential, started: false,
+            session_volume: false, last_volume_sync: None,
+        }
     }
 
     pub fn current(&self) -> Option<&Track> {
@@ -43,9 +50,49 @@ impl Player {
         self.current().map(|track| track.duration).unwrap_or(0.0)
     }
 
+    /// 音量以系统音频会话为准：岛仔的音量按钮改的正是这条会话，
+    /// 所以播放器自身保持 1.0，避免「会话音量 × 播放器音量」被乘两次。
     pub fn set_volume(&mut self, volume: f32) {
         self.volume = volume.clamp(0.0, 1.0);
-        if let Some(sink) = &self.sink { sink.set_volume(self.volume); }
+        self.session_volume = crate::session_volume::set((self.volume * 100.0).round() as u32);
+        self.apply_gain();
+    }
+
+    fn sink_gain(&self) -> f32 {
+        if self.session_volume { 1.0 } else { self.volume }
+    }
+
+    fn apply_gain(&mut self) {
+        let gain = self.sink_gain();
+        if let Some(sink) = &self.sink { sink.set_volume(gain); }
+    }
+
+    /// 定期读会话音量，把岛仔那边拖动的结果同步回大面板滑块。
+    pub fn sync_external_volume(&mut self) {
+        let now = Instant::now();
+        if self.last_volume_sync.is_some_and(|at| now.duration_since(at) < Duration::from_millis(400)) {
+            return;
+        }
+        self.last_volume_sync = Some(now);
+
+        let Some((percent, _muted)) = crate::session_volume::get() else {
+            // 还没有音频会话（尚未播放过）：退回用播放器自身音量。
+            if self.session_volume {
+                self.session_volume = false;
+                self.apply_gain();
+            }
+            return;
+        };
+        if !self.session_volume {
+            // 会话刚出现：把当前音量写进去，改用会话作为唯一来源。
+            self.session_volume = crate::session_volume::set((self.volume * 100.0).round() as u32);
+            self.apply_gain();
+            return;
+        }
+        let value = percent.min(100) as f32 / 100.0;
+        if (value - self.volume).abs() > 0.011 {
+            self.volume = value;
+        }
     }
 
     pub fn play_queue(&mut self, queue: Vec<Track>, index: usize) {
@@ -119,7 +166,7 @@ impl Player {
         let file = File::open(Path::new(&track.path)).with_context(|| format!("打开音频失败：{}", track.path))?;
         let source = Decoder::new(BufReader::new(file)).context("解码音频失败")?;
         let sink = Sink::try_new(handle).context("创建播放器失败")?;
-        sink.set_volume(self.volume);
+        sink.set_volume(self.sink_gain());
         sink.append(source);
         sink.play();
         self.sink = Some(sink);
