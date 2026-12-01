@@ -21,6 +21,22 @@ Z music 的彻底重构版：大面板不再使用 Electron / HTML / CSS / Node�
 快捷键：`空格` 播放/暂停、`Ctrl+←/→` 上一首/下一首、`↑/↓` 音量、`Esc` 关闭浮层。
 系统媒体键通过 SMTC 会话直达（和岛仔共用同一条会话）。
 
+## 托盘 / 在线音源 / WebDAV
+
+**托盘**（`tray.rs`）：独立线程建 message-only 窗口收 `Shell_NotifyIcon` 回调，图标运行时用 GDI 画
+（琥珀圆角块 + 三根音柱）。左键显示窗口，双击隐藏/显示，右键菜单可播放/暂停、上一首、下一首、退出。
+
+**在线音源**（`service.rs` + `online.rs`）：仓库里的 `server.js` 与 `src/scriptSources.js` 已经有完整的
+酷狗 / 网易云 / 酷我 / 波点检索与取流能力，且依赖大量 Node 生态，因此把它当作本地 sidecar：
+Rust 用 `BEANS_PORT=17977` 拉起 `node server.js`，再用标准库 `TcpStream` 手写一个极简 HTTP/1.1 客户端
+（localhost 无 TLS，不必引入 reqwest）访问 `/api/search`、`/api/stream`。
+搜索页切到「在线音源」后按关键词聚合检索，点播放会在后台线程取流、落到
+`%APPDATA%\ZMusicRS\online-cache`，再交给本地播放器——重复播放命中缓存不再下载。
+
+**WebDAV 同步**（`webdav.rs`）：用系统自带 WinHTTP 发 `PROPFIND / MKCOL / GET / PUT`（支持 https 与
+Basic 认证，不额外依赖 TLS 库）。同步策略保守：先取远端 `library.json`，歌单按名字并集、收藏取并集，
+再推回合并结果。设置页可测试连接与立即同步，结果通过通知条反馈。
+
 ## 目录结构
 
 ```
