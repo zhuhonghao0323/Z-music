@@ -1,4 +1,7 @@
 use crate::cover::Covers;
+use crate::online::OnlineSong;
+use crate::service::Service;
+use crate::tray::TrayCommand;
 use crate::library;
 use crate::lyrics::Lyrics;
 use crate::model::{Library, PlayMode, Settings, SortKey, Track};
@@ -9,6 +12,7 @@ use crate::ui;
 use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use walkdir::WalkDir;
 
@@ -232,6 +236,24 @@ pub struct ZMusicApp {
     /// 视图切换时间，用于入场淡入。
     pub view_since: f64,
     pub clock: f64,
+    /// 本地音源 sidecar（Node）。
+    pub service: Service,
+    pub tray_rx: Option<Receiver<TrayCommand>>,
+    /// 搜索页：是否切到在线结果。
+    pub search_online: bool,
+    pub online_results: Vec<OnlineSong>,
+    pub online_error: Option<String>,
+    pub online_loading: bool,
+    online_task: Option<Receiver<Result<Vec<OnlineSong>, String>>>,
+    online_play_task: Option<Receiver<Result<Track, String>>>,
+    pub online_query: String,
+    online_debounce: Option<(String, Instant)>,
+    sync_task: Option<Receiver<Result<(Library, String), String>>>,
+    sync_test_task: Option<Receiver<Result<String, String>>>,
+    /// 托盘「显示/隐藏」用；ViewportInfo 不提供当前可见性。
+    pub hidden: bool,
+    pub sync_busy: bool,
+    pub sync_message: String,
 }
 
 impl ZMusicApp {
@@ -262,6 +284,21 @@ impl ZMusicApp {
             renaming: None,
             view_since: 0.0,
             clock: 0.0,
+            service: Service::default(),
+            tray_rx: crate::tray::spawn(),
+            search_online: false,
+            online_results: Vec::new(),
+            online_error: None,
+            online_loading: false,
+            online_task: None,
+            online_play_task: None,
+            online_query: String::new(),
+            online_debounce: None,
+            sync_task: None,
+            sync_test_task: None,
+            hidden: false,
+            sync_busy: false,
+            sync_message: String::new(),
         };
         app.player.set_volume(app.settings.last_volume);
         app.player.mode = PlayMode::from_key(&app.settings.play_mode);
@@ -392,6 +429,209 @@ impl ZMusicApp {
     pub fn queue_prev(&mut self) {
         self.player.prev();
         self.sync_lyrics(true);
+    }
+
+
+    // ───────────────── 在线音源 ─────────────────
+
+    /// 发起在线搜索（后台线程，避免卡界面）。
+    pub fn trigger_online_search(&mut self) {
+        let keyword = self.search.trim().to_string();
+        if keyword.is_empty() { return; }
+        if !self.service.ready {
+            self.online_error = Some("音源服务还没就绪".into());
+            return;
+        }
+        self.online_query = keyword.clone();
+        self.online_loading = true;
+        self.online_error = None;
+        let port = self.service.port;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::online::search(port, &keyword, "all"));
+        });
+        self.online_task = Some(rx);
+    }
+
+    /// 播放在线歌曲：先看缓存，没有就后台取流。
+    pub fn play_online(&mut self, song: OnlineSong) {
+        let quality = self.settings.quality.clone();
+        let cached = crate::online::cache_path(&song, &quality);
+        if cached.is_file() && std::fs::metadata(&cached).map(|meta| meta.len() > 2048).unwrap_or(false) {
+            let track = Self::online_track(&cached, &song);
+            self.play_tracks(vec![track], 0);
+            return;
+        }
+        if !self.service.ready {
+            self.toast("音源服务还没就绪");
+            return;
+        }
+        self.toast(format!("正在准备：{}", song.name));
+        let port = self.service.port;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = crate::online::fetch_audio(port, &song, &quality)
+                .map(|path| ZMusicApp::online_track(&path, &song));
+            let _ = tx.send(result);
+        });
+        self.online_play_task = Some(rx);
+    }
+
+    fn online_track(path: &std::path::Path, song: &OnlineSong) -> Track {
+        let mut track = library::track_from_path(path);
+        track.id = song.key();
+        track.title = song.name.clone();
+        track.artist = song.artist.clone();
+        track.album = song.album.clone();
+        if track.duration <= 0.0 { track.duration = song.duration; }
+        track
+    }
+
+    // ───────────────── WebDAV 同步 ─────────────────
+
+    pub fn test_sync(&mut self) {
+        let Some(dav) = crate::webdav::Dav::from_settings(&self.settings.sync) else {
+            self.sync_message = "先填写 WebDAV 地址".into();
+            return;
+        };
+        self.sync_busy = true;
+        self.sync_message = "正在连接…".into();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = dav.test().map(|status| {
+                if (200..300).contains(&status) {
+                    format!("连接成功（HTTP {status}）")
+                } else {
+                    format!("服务器返回 HTTP {status}")
+                }
+            });
+            let _ = tx.send(result);
+        });
+        self.sync_test_task = Some(rx);
+    }
+
+    pub fn start_sync(&mut self) {
+        let Some(dav) = crate::webdav::Dav::from_settings(&self.settings.sync) else {
+            self.sync_message = "先填写 WebDAV 地址".into();
+            return;
+        };
+        self.sync_busy = true;
+        self.sync_message = "正在同步…".into();
+        let local = self.library.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = (|| -> Result<(Library, String), String> {
+                dav.ensure_dir()?;
+                let remote = dav.get_library()?.unwrap_or_default();
+                let merged = crate::webdav::merge(&local, &remote);
+                dav.put_library(&merged)?;
+                let text = format!("已同步 · 歌单 {} 个 · 收藏 {} 首", merged.playlists.len(), merged.favorites.len());
+                Ok((merged, text))
+            })();
+            let _ = tx.send(result);
+        });
+        self.sync_task = Some(rx);
+    }
+
+    // ───────────────── 后台任务与托盘 ─────────────────
+
+    fn poll_tasks(&mut self) {
+        if let Some(rx) = self.online_task.take() {
+            match rx.try_recv() {
+                Ok(Ok(songs)) => {
+                    self.online_results = songs;
+                    self.online_loading = false;
+                }
+                Ok(Err(error)) => {
+                    self.online_error = Some(error);
+                    self.online_loading = false;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.online_task = Some(rx),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.online_loading = false,
+            }
+        }
+        if let Some(rx) = self.online_play_task.take() {
+            match rx.try_recv() {
+                Ok(Ok(track)) => {
+                    let title = track.title.clone();
+                    self.play_tracks(vec![track], 0);
+                    self.toast(format!("正在播放：{title}"));
+                }
+                Ok(Err(error)) => self.toast(error),
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.online_play_task = Some(rx),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+        if let Some(rx) = self.sync_test_task.take() {
+            match rx.try_recv() {
+                Ok(Ok(message)) | Ok(Err(message)) => {
+                    self.sync_busy = false;
+                    self.sync_message = message.clone();
+                    self.toast(message);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.sync_test_task = Some(rx),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.sync_busy = false,
+            }
+        }
+        if let Some(rx) = self.sync_task.take() {
+            match rx.try_recv() {
+                Ok(Ok((library, message))) => {
+                    self.library = library;
+                    self.library_dirty = true;
+                    self.sync_busy = false;
+                    self.sync_message = message.clone();
+                    self.toast(message);
+                }
+                Ok(Err(error)) => {
+                    self.sync_busy = false;
+                    self.sync_message = error.clone();
+                    self.toast(error);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.sync_task = Some(rx),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.sync_busy = false,
+            }
+        }
+
+        // 在线搜索防抖：输入停顿 600ms 才发请求
+        if self.search_online {
+            let text = self.search.trim().to_string();
+            if text.is_empty() {
+                self.online_debounce = None;
+            } else if text != self.online_query {
+                match &self.online_debounce {
+                    Some((pending, at)) if pending == &text => {
+                        if at.elapsed() >= Duration::from_millis(600) {
+                            self.online_debounce = None;
+                            self.trigger_online_search();
+                        }
+                    }
+                    _ => self.online_debounce = Some((text, Instant::now())),
+                }
+            }
+        }
+    }
+
+    fn handle_tray(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.tray_rx else { return; };
+        let commands: Vec<TrayCommand> = rx.try_iter().collect();
+        for command in commands {
+            match command {
+                TrayCommand::Show => {
+                    self.hidden = false;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+                TrayCommand::Toggle => {
+                    self.hidden = !self.hidden;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(!self.hidden));
+                    if !self.hidden { ctx.send_viewport_cmd(egui::ViewportCommand::Focus); }
+                }
+                TrayCommand::PlayPause => self.player.toggle(),
+                TrayCommand::Next => self.queue_next(),
+                TrayCommand::Prev => self.queue_prev(),
+                TrayCommand::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            }
+        }
     }
 
     fn keyboard(&mut self, ctx: &egui::Context) {
@@ -562,6 +802,9 @@ impl eframe::App for ZMusicApp {
         let exe_override = self.settings.island.executable.clone();
         self.island_host.sync(desired, &exe_override);
         self.sync_media_session(frame);
+        self.service.sync(self.settings.online_enabled);
+        self.poll_tasks();
+        self.handle_tray(ctx);
 
         // 强调色跟着当前封面走；换歌时整窗霞光会平滑过渡。
         let target = self.player.current().cloned().and_then(|track| self.covers.accent(&track)).unwrap_or(BRAND);

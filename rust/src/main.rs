@@ -5,12 +5,16 @@ mod island_lyrics;
 mod library;
 mod lyrics;
 mod model;
+mod online;
 mod player;
+mod service;
 mod session_volume;
 mod smtc_pub;
 mod store;
 mod theme;
+mod tray;
 mod ui;
+mod webdav;
 
 use eframe::egui;
 

@@ -17,6 +17,8 @@ pub struct Settings {
     pub layout: String,
     /// 播放器底栏是否显示当前歌词行
     pub bar_lyrics: bool,
+    /// 是否启用在线音源（本地 Node sidecar）
+    pub online_enabled: bool,
 }
 
 impl Default for Settings {
@@ -33,6 +35,7 @@ impl Default for Settings {
             sort: "recent".into(),
             layout: "list".into(),
             bar_lyrics: true,
+            online_enabled: true,
         }
     }
 }

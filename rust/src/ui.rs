@@ -631,15 +631,39 @@ fn playlists(app: &mut ZMusicApp, ui: &mut egui::Ui, palette: &Palette) {
 }
 
 fn search(app: &mut ZMusicApp, ui: &mut egui::Ui, palette: &Palette) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width().min(520.0), 42.0), Sense::hover());
+    ui.horizontal(|ui| {
+        if chip(ui, palette, "本地曲库", !app.search_online).clicked() {
+            app.search_online = false;
+        }
+        if chip(ui, palette, "在线音源", app.search_online).clicked() {
+            app.search_online = true;
+            app.trigger_online_search();
+        }
+        ui.add_space(10.0);
+        if app.search_online {
+            let status = if app.service.ready { "已连接音源服务" } else { "音源服务未就绪" };
+            label(ui, status, 10.5, if app.service.ready { palette.text_faint } else { palette.accent });
+        }
+    });
+    ui.add_space(10.0);
+
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width().min(560.0), 42.0), Sense::hover());
     ui.painter().rect_filled(rect, CornerRadius::same(12), Color32::from_rgba_unmultiplied(255, 255, 255, if palette.dark { 18 } else { 200 }));
     ui.painter().rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0_f32, palette.glass_edge), StrokeKind::Inside);
     icons::icon(ui.painter(), Icon::Search, Pos2::new(rect.left() + 18.0, rect.center().y), 15.0, palette.text_faint, 1.5);
     let text_rect = Rect::from_min_max(Pos2::new(rect.left() + 34.0, rect.top()), Pos2::new(rect.right() - 10.0, rect.bottom()));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(text_rect).layout(Layout::left_to_right(Align::Center)));
-    child.add(egui::TextEdit::singleline(&mut app.search).frame(false).hint_text("搜索歌名 / 歌手 / 专辑").desired_width(text_rect.width()).font(FontId::proportional(13.0)));
+    let hint = if app.search_online { "搜索在线歌曲 / 歌手" } else { "搜索本地歌名 / 歌手 / 专辑" };
+    let changed = child.add(egui::TextEdit::singleline(&mut app.search).frame(false).hint_text(hint).desired_width(text_rect.width()).font(FontId::proportional(13.0))).changed();
+    if changed && !app.search_online {
+        // 本地搜索即时生效，无需额外动作
+    }
 
     ui.add_space(14.0);
+    if app.search_online {
+        online_results(app, ui, palette);
+        return;
+    }
     let query = app.search.trim();
     if query.is_empty() {
         empty_hint(ui, palette, "输入关键词开始搜索", "支持歌名、歌手与专辑名");
@@ -651,6 +675,70 @@ fn search(app: &mut ZMusicApp, ui: &mut egui::Ui, palette: &Palette) {
         if track_row(ui, app, palette, track, index, None) {
             app.play_tracks(results.clone(), index);
         }
+    }
+}
+
+fn online_results(app: &mut ZMusicApp, ui: &mut egui::Ui, palette: &Palette) {
+    if !app.settings.online_enabled {
+        empty_hint(ui, palette, "在线音源未启用", "到设置 → 在线音源里打开");
+        return;
+    }
+    if !app.service.ready {
+        empty_hint(ui, palette, "音源服务未就绪", "设置 → 在线音源里点「立即启动」，需要本机安装 Node.js");
+        return;
+    }
+    if app.online_loading {
+        label(ui, "正在搜索…", 12.0, palette.text_dim);
+        return;
+    }
+    if let Some(error) = &app.online_error {
+        label(ui, error, 12.0, palette.accent);
+        ui.add_space(8.0);
+        if chip(ui, palette, "重试", false).clicked() {
+            app.trigger_online_search();
+        }
+        return;
+    }
+    if app.search.trim().is_empty() {
+        empty_hint(ui, palette, "搜索在线歌曲", "聚合酷狗 / 网易云 / 酷我 / 波点，播放时会缓存到本地");
+        return;
+    }
+    if app.online_results.is_empty() {
+        empty_hint(ui, palette, "没有找到结果", "换个关键词试试");
+        return;
+    }
+
+    section_title(ui, palette, &format!("在线结果 · {} 首", app.online_results.len()), Some("点击右侧播放，首次播放会先下载到本地缓存"));
+    let songs = app.online_results.clone();
+    let mut play: Option<crate::online::OnlineSong> = None;
+    for song in &songs {
+        let (row, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 52.0), Sense::click());
+        let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+        if hover > 0.01 {
+            ui.painter().rect_filled(row, CornerRadius::same(10), Color32::from_white_alpha((hover * if palette.dark { 18.0 } else { 130.0 }) as u8));
+        }
+        let badge = Rect::from_min_size(Pos2::new(row.left() + 10.0, row.center().y - 9.0), Vec2::new(46.0, 18.0));
+        ui.painter().rect_filled(badge, CornerRadius::same(6), Color32::from_rgba_unmultiplied(palette.accent.r(), palette.accent.g(), palette.accent.b(), 44));
+        ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, &song.source, FontId::proportional(9.5), palette.accent);
+
+        let text_x = badge.right() + 12.0;
+        ui.painter().text(Pos2::new(text_x, row.center().y - 8.0), egui::Align2::LEFT_CENTER, elide(ui, &song.name, 12.5, row.width() - 230.0), FontId::proportional(12.5), palette.text);
+        let sub = if song.album.trim().is_empty() { song.artist.clone() } else { format!("{} · {}", song.artist, song.album) };
+        ui.painter().text(Pos2::new(text_x, row.center().y + 9.0), egui::Align2::LEFT_CENTER, elide(ui, &sub, 10.5, row.width() - 230.0), FontId::proportional(10.5), palette.text_faint);
+        ui.painter().text(Pos2::new(row.right() - 76.0, row.center().y), egui::Align2::RIGHT_CENTER, fmt_time(song.duration), FontId::proportional(10.5), palette.text_faint);
+
+        let play_rect = Rect::from_center_size(Pos2::new(row.right() - 26.0, row.center().y), Vec2::splat(28.0));
+        let play_response = ui.interact(play_rect, ui.id().with(("online-play", &song.id)), Sense::click());
+        let ink = if play_response.hovered() { palette.text } else { palette.text_dim };
+        ui.painter().circle_filled(play_rect.center(), 13.0, Color32::from_rgba_unmultiplied(255, 255, 255, if palette.dark { 18 } else { 200 }));
+        icons::icon(ui.painter(), Icon::Play, play_rect.center(), 12.0, ink, 1.6);
+
+        if response.clicked() || play_response.clicked() {
+            play = Some(song.clone());
+        }
+    }
+    if let Some(song) = play {
+        app.play_online(song);
     }
 }
 
@@ -778,6 +866,78 @@ fn settings(app: &mut ZMusicApp, ui: &mut egui::Ui, palette: &Palette) {
         }
     });
 
+    let service_status = app.service.status_text();
+    settings_card(ui, palette, "在线音源", |ui| {
+        label(ui, "搜索与取流由仓库里的 Node 服务（server.js）承担，Z music 只负责界面与播放；需要本机安装 Node.js。", 11.0, palette.text_dim);
+        ui.add_space(8.0);
+        if toggle(ui, palette, "启用在线音源", "关闭后不启动本地音源服务，搜索页只保留本地结果", app.settings.online_enabled) {
+            app.settings.online_enabled = !app.settings.online_enabled;
+            app.settings_dirty = true;
+        }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            label(ui, "状态", 11.0, palette.text_dim);
+            ui.add_space(8.0);
+            label(ui, &service_status, 11.5, if service_status.starts_with("运行中") { palette.text } else { palette.text_faint });
+            ui.add_space(10.0);
+            if chip(ui, palette, "立即启动", false).clicked() {
+                app.settings.online_enabled = true;
+                app.settings_dirty = true;
+            }
+            if chip(ui, palette, "停止", false).clicked() {
+                app.settings.online_enabled = false;
+                app.settings_dirty = true;
+            }
+        });
+        ui.add_space(4.0);
+        label(ui, "播放的在线歌曲会缓存到 %APPDATA%\\ZMusicRS\\online-cache，重复播放不再下载。", 10.5, palette.text_faint);
+    });
+
+    settings_card(ui, palette, "WebDAV 同步", |ui| {
+        label(ui, "把曲库、歌单与收藏同步到自己的 WebDAV（坚果云、群晖等）。合并策略：歌单按名字并集，收藏取并集。", 11.0, palette.text_dim);
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            label(ui, "地址", 11.0, palette.text_dim);
+            ui.add_space(8.0);
+            if glass_input(ui, palette, 380.0, &mut app.settings.sync.base_url, "https://dav.example.com/dav", false) {
+                app.settings_dirty = true;
+            }
+        });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            label(ui, "目录", 11.0, palette.text_dim);
+            ui.add_space(8.0);
+            if glass_input(ui, palette, 220.0, &mut app.settings.sync.directory, "/BeansMusic", false) {
+                app.settings_dirty = true;
+            }
+            ui.add_space(10.0);
+            label(ui, "用户名", 11.0, palette.text_dim);
+            ui.add_space(6.0);
+            if glass_input(ui, palette, 160.0, &mut app.settings.sync.username, "可选", false) {
+                app.settings_dirty = true;
+            }
+        });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            label(ui, "密码", 11.0, palette.text_dim);
+            ui.add_space(8.0);
+            if glass_input(ui, palette, 220.0, &mut app.settings.sync.password, "可选", true) {
+                app.settings_dirty = true;
+            }
+            ui.add_space(12.0);
+            if chip(ui, palette, "测试连接", false).clicked() && !app.sync_busy {
+                app.test_sync();
+            }
+            if chip(ui, palette, if app.sync_busy { "同步中…" } else { "立即同步" }, true).clicked() && !app.sync_busy {
+                app.start_sync();
+            }
+        });
+        if !app.sync_message.is_empty() {
+            ui.add_space(6.0);
+            label(ui, &app.sync_message, 11.0, palette.text_faint);
+        }
+    });
+
     settings_card(ui, palette, "关于", |ui| {
         label(ui, "Z music · Rust + egui 重构版", 12.5, palette.text);
         label(ui, concat!("版本 ", env!("CARGO_PKG_VERSION"), " · 本地曲库 / 歌词 / 歌单 / 液态玻璃界面"), 10.5, palette.text_faint);
@@ -812,6 +972,19 @@ fn toggle(ui: &mut egui::Ui, palette: &Palette, title: &str, hint: &str, value: 
     });
     if response.clicked() { clicked = true; }
     clicked
+}
+
+
+/// 玻璃输入框，返回是否改动。
+fn glass_input(ui: &mut egui::Ui, palette: &Palette, width: f32, buffer: &mut String, hint: &str, password: bool) -> bool {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(9), Color32::from_rgba_unmultiplied(255, 255, 255, if palette.dark { 16 } else { 200 }));
+    ui.painter().rect_stroke(rect, CornerRadius::same(9), Stroke::new(1.0_f32, palette.glass_edge), StrokeKind::Inside);
+    let inner = rect.shrink2(Vec2::new(10.0, 4.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)));
+    let mut edit = egui::TextEdit::singleline(buffer).frame(false).hint_text(hint).desired_width(inner.width()).font(FontId::proportional(11.5));
+    if password { edit = edit.password(true); }
+    child.add(edit).changed()
 }
 
 // ───────────────────────────── 列表行 ─────────────────────────────
