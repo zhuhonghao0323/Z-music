@@ -1,4 +1,6 @@
 mod app;
+mod cover;
+mod icons;
 mod island_lyrics;
 mod library;
 mod lyrics;
@@ -7,6 +9,7 @@ mod player;
 mod session_volume;
 mod smtc_pub;
 mod store;
+mod theme;
 mod ui;
 
 use eframe::egui;

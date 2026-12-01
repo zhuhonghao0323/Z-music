@@ -11,6 +11,12 @@ pub struct Settings {
     pub quality: String,
     pub stream_layer: String,
     pub sync: SyncSettings,
+    /// 音乐库排序：recent / title / artist / album
+    pub sort: String,
+    /// 音乐库布局：list / grid
+    pub layout: String,
+    /// 播放器底栏是否显示当前歌词行
+    pub bar_lyrics: bool,
 }
 
 impl Default for Settings {
@@ -24,6 +30,9 @@ impl Default for Settings {
             quality: "128k".into(),
             stream_layer: "auto".into(),
             sync: SyncSettings::default(),
+            sort: "recent".into(),
+            layout: "list".into(),
+            bar_lyrics: true,
         }
     }
 }
@@ -116,6 +125,43 @@ impl Library {
             self.favorites.retain(|item| item != id);
         } else {
             self.favorites.push(id.to_string());
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SortKey {
+    Recent,
+    Title,
+    Artist,
+    Album,
+}
+
+impl SortKey {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Recent => "最近加入",
+            Self::Title => "按歌名",
+            Self::Artist => "按歌手",
+            Self::Album => "按专辑",
+        }
+    }
+
+    pub fn as_key(self) -> &'static str {
+        match self {
+            Self::Recent => "recent",
+            Self::Title => "title",
+            Self::Artist => "artist",
+            Self::Album => "album",
+        }
+    }
+
+    pub fn from_key(value: &str) -> Self {
+        match value {
+            "title" => Self::Title,
+            "artist" => Self::Artist,
+            "album" => Self::Album,
+            _ => Self::Recent,
         }
     }
 }

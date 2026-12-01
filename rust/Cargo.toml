@@ -19,6 +19,8 @@ rand = "0.8"
 # 把 Z music 发布成 Windows 系统媒体会话（SMTC），岛仔原版靠它拿到当前曲目与播放控制。
 windows = { version = "0.54", features = ["Foundation", "Media", "Win32_Foundation", "Win32_System_WinRT"] }
 raw-window-handle = "0.6"
+# 内嵌封面解码（JPEG / PNG），用于封面墙与液态玻璃的动态色调。
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 [profile.release]
 opt-level = 2
