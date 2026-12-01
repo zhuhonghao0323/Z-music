@@ -1,6 +1,6 @@
 use crate::cover::Covers;
 use crate::account::ProviderStatus;
-use crate::online::OnlineSong;
+use crate::online::{HomeFeed, OnlineSong};
 use crate::service::Service;
 use crate::tray::TrayCommand;
 use crate::library;
@@ -16,6 +16,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use walkdir::WalkDir;
+
+/// 分类列表由后台线程拉取，先放全局槽再回到应用状态，避免线程直接碰 app。
+static CATEGORIES: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
 
 /// 品牌色：没有封面、或封面没有可用主色时的兜底强调色。
 pub const BRAND: egui::Color32 = egui::Color32::from_rgb(226, 160, 58);
@@ -274,9 +277,17 @@ pub struct ZMusicApp {
     login_check_task: Option<Receiver<Result<(i64, String), String>>>,
     login_check_at: Option<Instant>,
     /// 歌单集市。
-    pub market: Vec<crate::account::MarketPlaylist>,
-    market_task: Option<Receiver<Result<Vec<crate::account::MarketPlaylist>, String>>>,
-    pub market_open: Option<crate::account::MarketPlaylist>,
+    pub remote_covers: crate::cover::RemoteCovers,
+    /// 首页推荐流（来自 /api/home）。
+    pub feed: HomeFeed,
+    feed_task: Option<Receiver<Result<HomeFeed, String>>>,
+    /// 当前选中的在线平台：aggregate / kugou / netease / kuwo / bodian
+    pub provider: String,
+    pub categories: Vec<(String, String)>,
+    pub market_category: String,
+    pub market: Vec<crate::online::MarketPlaylist>,
+    market_task: Option<Receiver<Result<Vec<crate::online::MarketPlaylist>, String>>>,
+    pub market_open: Option<crate::online::MarketPlaylist>,
     pub market_songs: Vec<OnlineSong>,
     pub market_loading: bool,
     pub market_error: Option<String>,
@@ -334,6 +345,12 @@ impl ZMusicApp {
             login_task: None,
             login_check_task: None,
             login_check_at: None,
+            remote_covers: crate::cover::RemoteCovers::default(),
+            feed: HomeFeed::default(),
+            feed_task: None,
+            provider: "aggregate".into(),
+            categories: Vec::new(),
+            market_category: String::new(),
             market: Vec::new(),
             market_task: None,
             market_open: None,
@@ -499,6 +516,7 @@ impl ZMusicApp {
     /// 播放在线歌曲：先看缓存，没有就后台取流。
     pub fn play_online(&mut self, song: OnlineSong) {
         let quality = self.settings.quality.clone();
+        let layer = self.settings.stream_layer.clone();
         let cached = crate::online::cache_path(&song, &quality);
         if cached.is_file() && std::fs::metadata(&cached).map(|meta| meta.len() > 2048).unwrap_or(false) {
             let track = Self::online_track(&cached, &song);
@@ -513,7 +531,7 @@ impl ZMusicApp {
         let port = self.service.port;
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let result = crate::online::fetch_audio(port, &song, &quality)
+            let result = crate::online::fetch_audio(port, &song, &quality, &layer)
                 .map(|path| ZMusicApp::online_track(&path, &song));
             let _ = tx.send(result);
         });
@@ -577,6 +595,48 @@ impl ZMusicApp {
     }
 
 
+
+    // ───────────────── 推荐流与平台切换 ─────────────────
+
+    pub fn load_home(&mut self) {
+        if !self.service.ready || self.feed_task.is_some() { return; }
+        let port = self.service.port;
+        let provider = self.provider.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || { let _ = tx.send(crate::online::home(port, &provider)); });
+        self.feed_task = Some(rx);
+    }
+
+    pub fn set_provider(&mut self, provider: &str) {
+        if self.provider == provider { return; }
+        self.provider = provider.to_string();
+        self.feed = HomeFeed::default();
+        self.market.clear();
+        self.feed_task = None;
+        self.market_task = None;
+        if self.service.ready {
+            self.load_home();
+            self.load_market();
+        }
+    }
+
+    pub fn set_category(&mut self, category: &str) {
+        if self.market_category == category { return; }
+        self.market_category = category.to_string();
+        self.market.clear();
+        self.market_task = None;
+        if self.service.ready { self.load_market(); }
+    }
+
+    fn load_categories(&mut self) {
+        if !self.service.ready || !self.categories.is_empty() { return; }
+        let port = self.service.port;
+        std::thread::spawn(move || {
+            let list = crate::online::categories(port).unwrap_or_default();
+            if list.is_empty() { return; }
+            CATEGORIES.lock().map(|mut slot| *slot = list).ok();
+        });
+    }
     // ───────────────── 账号 / 扫码登录 / 签到 ─────────────────
 
     pub fn refresh_account(&mut self) {
@@ -640,12 +700,14 @@ impl ZMusicApp {
     pub fn load_market(&mut self) {
         if !self.service.ready || self.market_task.is_some() { return; }
         let port = self.service.port;
+        let provider = self.provider.clone();
+        let category = self.market_category.clone();
         let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || { let _ = tx.send(crate::account::market(port)); });
+        std::thread::spawn(move || { let _ = tx.send(crate::online::market(port, &provider, &category)); });
         self.market_task = Some(rx);
     }
 
-    pub fn open_market(&mut self, playlist: crate::account::MarketPlaylist) {
+    pub fn open_market(&mut self, playlist: crate::online::MarketPlaylist) {
         if !self.service.ready {
             self.toast("音源服务还没就绪");
             return;
@@ -657,7 +719,7 @@ impl ZMusicApp {
         let port = self.service.port;
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(crate::account::playlist_songs(port, &playlist.source, &playlist.id));
+            let _ = tx.send(crate::online::playlist_songs(port, &playlist.source, &playlist.id));
         });
         self.market_songs_task = Some(rx);
     }
@@ -672,9 +734,16 @@ impl ZMusicApp {
 
 
     fn poll_account(&mut self) {
+        if self.categories.is_empty() {
+            if let Ok(list) = CATEGORIES.lock() {
+                if !list.is_empty() { self.categories = list.clone(); }
+            }
+        }
         if self.service.ready && !self.bootstrapped {
             self.bootstrapped = true;
             self.refresh_account();
+            self.load_home();
+            self.load_categories();
             self.load_market();
         }
 
@@ -757,6 +826,14 @@ impl ZMusicApp {
             }
         }
 
+        if let Some(rx) = self.feed_task.take() {
+            match rx.try_recv() {
+                Ok(Ok(feed)) => self.feed = feed,
+                Ok(Err(error)) => self.toast(error),
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.feed_task = Some(rx),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
         if let Some(rx) = self.market_task.take() {
             match rx.try_recv() {
                 Ok(Ok(list)) => self.market = list,

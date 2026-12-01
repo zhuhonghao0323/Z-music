@@ -4,7 +4,6 @@
 //! 二维码协议与签到逻辑，这里只做参数拼接和结果解析。
 //! 二维码图片是 `data:image/png;base64,...`，这里解出 PNG 字节交给界面解码。
 
-use crate::online::OnlineSong;
 use crate::service::{self, urlencode};
 use serde_json::Value;
 
@@ -115,64 +114,6 @@ pub fn bodian_sign(port: u16) -> Result<String, String> {
 
 // ───────────────────────── 歌单集市 ─────────────────────────
 
-#[derive(Clone, Debug)]
-pub struct MarketPlaylist {
-    pub id: String,
-    pub name: String,
-    pub source: String,
-    pub creator: String,
-    pub song_count: u64,
-    pub kind: String,
-}
-
-pub fn market(port: u16) -> Result<Vec<MarketPlaylist>, String> {
-    let (code, body) = service::http_get(port, "/api/online-playlists?provider=aggregate")?;
-    if code != 200 { return Err(format!("读取歌单集市失败（HTTP {code}）")); }
-    let json: Value = serde_json::from_slice(&body).map_err(|error| format!("歌单集市解析失败：{error}"))?;
-    if let Some(error) = json.get("error").and_then(Value::as_str) {
-        if !error.is_empty() { return Err(error.to_string()); }
-    }
-    let mut out = Vec::new();
-    if let Some(list) = json.get("playlists").and_then(Value::as_array) {
-        for item in list.iter().take(24) {
-            let name = text(item, "name");
-            if name.is_empty() { continue; }
-            let id = item.get("id").map(|id| match id {
-                Value::String(text) => text.clone(),
-                other => other.to_string(),
-            }).unwrap_or_default();
-            if id.is_empty() { continue; }
-            out.push(MarketPlaylist {
-                id,
-                name,
-                source: text(item, "source"),
-                creator: text(item, "creator").or_text(item, "nickname"),
-                song_count: item.get("songCount").and_then(Value::as_u64)
-                    .or_else(|| item.get("trackCount").and_then(Value::as_u64))
-                    .unwrap_or(0),
-                kind: text(item, "kind"),
-            });
-        }
-    }
-    Ok(out)
-}
-
-/// 取歌单详情里的歌曲。返回 (歌单名, 歌曲列表)。
-pub fn playlist_songs(port: u16, source: &str, id: &str) -> Result<(String, Vec<OnlineSong>), String> {
-    let path = format!("/api/playlist?provider={}&id={}", urlencode(source), urlencode(id));
-    let (code, body) = service::http_get(port, &path)?;
-    if code != 200 { return Err(format!("读取歌单失败（HTTP {code}）")); }
-    let json: Value = serde_json::from_slice(&body).map_err(|error| format!("歌单解析失败：{error}"))?;
-    let name = text(&json, "name").or_text(&json, "playlistName");
-    let mut songs = Vec::new();
-    if let Some(list) = json.get("songs").and_then(Value::as_array) {
-        for item in list {
-            if let Some(song) = crate::online::parse_song(item) { songs.push(song); }
-        }
-    }
-    Ok((name, songs))
-}
-
 fn data_url_png(data_url: &str) -> Option<Vec<u8>> {
     let payload = data_url.split_once(',').map(|(_, rest)| rest).unwrap_or(data_url);
     base64_decode(payload.trim())
@@ -202,16 +143,6 @@ fn base64_decode(text: &str) -> Option<Vec<u8>> {
     if out.is_empty() { None } else { Some(out) }
 }
 
-/// 小型辅助：`text(v,"a").or_text(v,"b")`。
-trait OrText {
-    fn or_text(self, value: &Value, key: &str) -> String;
-}
-
-impl OrText for String {
-    fn or_text(self, value: &Value, key: &str) -> String {
-        if !self.is_empty() { self } else { text(value, key) }
-    }
-}
 
 #[cfg(test)]
 mod tests {

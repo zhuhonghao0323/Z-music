@@ -65,9 +65,9 @@ impl Palette {
                 glass: Color32::from_rgba_unmultiplied(255, 255, 255, 150),
                 glass_strong: Color32::from_rgba_unmultiplied(255, 255, 255, 205),
                 glass_edge: Color32::from_rgba_unmultiplied(255, 255, 255, 230),
-                panel: Color32::from_rgba_unmultiplied(252, 251, 249, 224),
+                panel: Color32::from_rgba_unmultiplied(253, 252, 250, 208),
                 highlight: Color32::from_rgba_unmultiplied(255, 255, 255, 235),
-                shadow: Color32::from_rgba_unmultiplied(24, 30, 46, 24),
+                shadow: Color32::from_rgba_unmultiplied(28, 34, 52, 34),
                 text: Color32::from_rgb(24, 26, 32),
                 text_dim: Color32::from_rgb(88, 92, 102),
                 text_faint: Color32::from_rgb(128, 133, 143),
@@ -167,6 +167,18 @@ fn blob(painter: &Painter, center: Pos2, radius: f32, color: Color32, alpha: f32
 pub fn glass_surface(painter: &Painter, rect: Rect, radius: f32, pal: &Palette, strong: bool) {
     painter.rect_filled(rect.translate(Vec2::new(0.0, 10.0)), CornerRadius::same(radius as u8), Color32::from_black_alpha(if pal.dark { 90 } else { 26 }));
     painter.rect_filled(rect, CornerRadius::same(radius as u8), if strong { pal.glass_strong } else { pal.glass });
+    // 纵向渐变：上缘更亮、下缘更沉，玻璃才有厚度而不是一块纯色。
+    const BANDS: i32 = 12;
+    for index in 0..BANDS {
+        let t0 = index as f32 / BANDS as f32;
+        let t1 = (index + 1) as f32 / BANDS as f32;
+        let alpha = ((1.0 - t0) * if pal.dark { 10.0 } else { 22.0 }) as u8;
+        let band = Rect::from_min_max(
+            Pos2::new(rect.left() + 1.0, rect.top() + rect.height() * t0),
+            Pos2::new(rect.right() - 1.0, rect.top() + rect.height() * t1 + 0.5),
+        );
+        painter.rect_filled(band, CornerRadius::same(radius as u8), Color32::from_white_alpha(alpha));
+    }
     painter.rect_stroke(rect, CornerRadius::same(radius as u8), Stroke::new(1.0_f32, pal.glass_edge), StrokeKind::Inside);
     paint_top_highlight(painter, rect, radius, pal);
 }
@@ -177,7 +189,7 @@ pub fn glass_frame(pal: &Palette, radius: f32) -> egui::Frame {
         .fill(pal.glass)
         .stroke(Stroke::new(1.0_f32, pal.glass_edge))
         .corner_radius(CornerRadius::same(radius as u8))
-        .shadow(Shadow { offset: [0, 8], blur: 26, spread: 0, color: pal.shadow })
+        .shadow(Shadow { offset: [0, 10], blur: 30, spread: 0, color: pal.shadow })
         .inner_margin(egui::Margin::same(16))
 }
 

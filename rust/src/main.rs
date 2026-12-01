@@ -1,6 +1,7 @@
 mod account;
 mod app;
 mod cover;
+mod http;
 mod icons;
 mod island_lyrics;
 mod library;

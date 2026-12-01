@@ -607,10 +607,14 @@ async function handleAPI(req, res, pathname, query) {
           }
           return out;
         };
+        const daily = interleave('daily', 24);
+        // 部分平台的推荐项没有封面（波点 / 酷狗的部分榜单），按「歌名+歌手」补一次，
+        // 结果会进 coverResolve 的持久缓存，后续请求不再联网。
+        await enrichCovers(daily, 10).catch(() => {});
         return {
           provider: 'aggregate',
           name: '聚合',
-          daily: interleave('daily', 24),
+          daily,
           toplists: interleave('toplists', 12),
           playlists: interleave('playlists', 12)
         };
@@ -618,6 +622,7 @@ async function handleAPI(req, res, pathname, query) {
 
       const provider = getProvider(providerId) || getProvider('netease');
       const data = await collectProviderHome(provider);
+      await enrichCovers(data.daily, 10).catch(() => {});
       // 单平台也要给每条数据打上 source，否则前端播放时无法判断走哪个解析器
       for (const item of data.daily) item.source = item.source || provider.id;
       for (const item of data.toplists) item.source = item.source || provider.id;

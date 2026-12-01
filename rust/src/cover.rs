@@ -7,7 +7,7 @@ use crate::model::Track;
 use eframe::egui::{self, Color32, TextureHandle, TextureOptions};
 use lofty::file::TaggedFileExt;
 use lofty::probe::Probe;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// 纹理缓存上限：超过后整体清空重来，避免大曲库把显存吃光。
@@ -129,4 +129,78 @@ fn dominant_color(image: &image::RgbaImage) -> Color32 {
         }
     }
     Color32::from_rgb(color[0], color[1], color[2])
+}
+
+// ───────────────────────── 远程封面（在线内容） ─────────────────────────
+
+/// 在线歌曲 / 歌单的封面是 CDN 上的 http(s) 地址，必须走 WinHTTP 取回。
+/// 这里做三层优化：内存纹理缓存 → 磁盘缓存 → 后台线程下载，
+/// 界面永远拿到「已就绪的纹理或占位」，不会因为等图卡帧。
+#[derive(Default)]
+pub struct RemoteCovers {
+    textures: HashMap<String, Option<TextureHandle>>,
+    pending: HashSet<String>,
+    tx: Option<std::sync::mpsc::Sender<(String, Option<Vec<u8>>)>>,
+    rx: Option<std::sync::mpsc::Receiver<(String, Option<Vec<u8>>)>>,
+}
+
+impl RemoteCovers {
+    fn ensure_channel(&mut self) {
+        if self.tx.is_some() { return; }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.tx = Some(tx);
+        self.rx = Some(rx);
+    }
+
+    pub fn get(&mut self, ctx: &egui::Context, url: &str) -> Option<TextureHandle> {
+        self.ensure_channel();
+        // 回收已完成的下载
+        if let Some(rx) = &self.rx {
+            while let Ok((url, bytes)) = rx.try_recv() {
+                self.pending.remove(&url);
+                let texture = bytes
+                    .and_then(|bytes| decode_image(&bytes))
+                    .map(|image| ctx.load_texture(format!("remote:{url}"), image, TextureOptions::LINEAR));
+                self.textures.insert(url, texture);
+            }
+        }
+        if url.trim().is_empty() { return None; }
+        if let Some(cached) = self.textures.get(url) { return cached.clone(); }
+        if self.pending.contains(url) { return None; }
+
+        self.pending.insert(url.to_string());
+        let tx = self.tx.clone();
+        let target = url.to_string();
+        std::thread::spawn(move || {
+            let bytes = load_remote(&target);
+            if let Some(sender) = tx { let _ = sender.send((target, bytes)); }
+        });
+        None
+    }
+}
+
+fn cache_dir() -> Option<std::path::PathBuf> {
+    dirs::data_dir().map(|dir| dir.join("ZMusicRS").join("cover-cache"))
+}
+
+fn cache_file(url: &str) -> Option<std::path::PathBuf> {
+    let hash = url.bytes().fold(14695981039346656037u64, |hash, byte| {
+        (hash ^ byte as u64).wrapping_mul(1099511628211)
+    });
+    Some(cache_dir()?.join(format!("{hash:016x}.img")))
+}
+
+fn load_remote(url: &str) -> Option<Vec<u8>> {
+    if let Some(path) = cache_file(url) {
+        if let Ok(bytes) = std::fs::read(&path) {
+            if bytes.len() > 1024 { return Some(bytes); }
+        }
+    }
+    let (code, body) = crate::http::fetch(url, "GET", "", None).ok()?;
+    if code != 200 || body.len() < 1024 { return None; }
+    if let Some(path) = cache_file(url) {
+        if let Some(parent) = path.parent() { std::fs::create_dir_all(parent).ok(); }
+        std::fs::write(path, &body).ok();
+    }
+    Some(body)
 }

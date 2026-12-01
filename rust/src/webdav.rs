@@ -5,12 +5,6 @@
 //! 同步策略刻意保守：先取远端曲库，按歌单名与收藏做并集合并，再把合并结果推回去。
 
 use crate::model::{Library, SyncSettings};
-use windows::core::{HSTRING, PCWSTR};
-use windows::Win32::Networking::WinHttp::{
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders,
-    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WINHTTP_ACCESS_TYPE_NO_PROXY,
-    WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
-};
 
 pub struct Dav {
     host: String,
@@ -58,72 +52,14 @@ impl Dav {
         })
     }
 
-    fn auth_header(&self) -> String {
-        if self.user.is_empty() { return String::new(); }
-        format!("Authorization: Basic {}\r\n", base64(format!("{}:{}", self.user, self.password).as_bytes()))
-    }
-
     fn request(&self, method: &str, remote: &str, body: Option<&[u8]>) -> Result<(u16, Vec<u8>), String> {
-        let agent = HSTRING::from("ZMusicRS/0.1");
-        let session = unsafe { WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_NO_PROXY, PCWSTR::null(), PCWSTR::null(), 0) };
-        if session.is_null() { return Err("初始化 WinHTTP 失败".into()); }
-        let _guard = SessionGuard(session);
-
-        let host = HSTRING::from(self.host.as_str());
-        let connect = unsafe { WinHttpConnect(session, &host, self.port, 0) };
-        if connect.is_null() { return Err("连接服务器失败".into()); }
-        let _connect_guard = SessionGuard(connect);
-
-        let path = HSTRING::from(remote);
-        let verb = HSTRING::from(method);
-        let flags = if self.secure { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
-        let request = unsafe { WinHttpOpenRequest(connect, &verb, &path, PCWSTR::null(), PCWSTR::null(), std::ptr::null(), flags) };
-        if request.is_null() { return Err("创建请求失败".into()); }
-        let _request_guard = SessionGuard(request);
-
+        let scheme = if self.secure { "https" } else { "http" };
+        let url = format!("{scheme}://{}:{}{}", self.host, self.port, remote);
         let mut headers = String::from("Depth: 1\r\nContent-Type: application/json; charset=utf-8\r\n");
-        headers.push_str(&self.auth_header());
-        let mut header_buffer: Vec<u16> = headers.encode_utf16().collect();
-        header_buffer.push(0);
-        let header_slice = &header_buffer[..header_buffer.len() - 1];
-
-        let body_ptr = body.map(|data| data.as_ptr() as *const core::ffi::c_void);
-        let body_len = body.map(|data| data.len() as u32).unwrap_or(0);
-        unsafe { WinHttpSendRequest(request, Some(header_slice), body_ptr, body_len, body_len, 0) }
-            .map_err(|error| format!("{method} {remote} 发送失败：{error}"))?;
-        unsafe { WinHttpReceiveResponse(request, std::ptr::null_mut()) }
-            .map_err(|error| format!("{method} {remote} 无响应：{error}"))?;
-
-        let mut status: u32 = 0;
-        let mut length = std::mem::size_of::<u32>() as u32;
-        let ok = unsafe {
-            WinHttpQueryHeaders(
-                request,
-                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                PCWSTR::null(),
-                Some(&mut status as *mut u32 as *mut core::ffi::c_void),
-                &mut length,
-                std::ptr::null_mut(),
-            )
-        };
-        if ok.is_err() { return Err("读取状态码失败".into()); }
-
-        let mut out = Vec::new();
-        let mut buffer = vec![0u8; 32 * 1024];
-        loop {
-            let mut read: u32 = 0;
-            let ok = unsafe {
-                WinHttpReadData(
-                    request,
-                    buffer.as_mut_ptr() as *mut core::ffi::c_void,
-                    buffer.len() as u32,
-                    &mut read,
-                )
-            };
-            if ok.is_err() || read == 0 { break; }
-            out.extend_from_slice(&buffer[..read as usize]);
+        if !self.user.is_empty() {
+            headers.push_str(&format!("Authorization: Basic {}\r\n", base64(format!("{}:{}", self.user, self.password).as_bytes())));
         }
-        Ok((status as u16, out))
+        crate::http::fetch(&url, method, &headers, body)
     }
 
     /// PROPFIND 目录，返回是否可访问。
@@ -153,13 +89,6 @@ impl Dav {
         let body = serde_json::to_vec_pretty(library).map_err(|error| format!("序列化失败：{error}"))?;
         let (status, _) = self.request("PUT", &remote, Some(&body))?;
         if (200..300).contains(&status) { Ok(()) } else { Err(format!("上传曲库失败（HTTP {status}）")) }
-    }
-}
-
-struct SessionGuard(*mut core::ffi::c_void);
-impl Drop for SessionGuard {
-    fn drop(&mut self) {
-        unsafe { let _ = WinHttpCloseHandle(self.0); }
     }
 }
 
