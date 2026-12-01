@@ -4,12 +4,29 @@ Z music 的彻底重构版：大面板不再使用 Electron / HTML / CSS / Node�
 
 **灵动岛与小窗口不使用自研实现**：按用户要求，直接集成岛仔原版 [`Renly1994/xiaotang-daozai`](https://github.com/Renly1994/xiaotang-daozai) v0.6.72，先完整跑起来，后续再微调。Z music 只负责启动 / 关闭官方 `daozai.exe`，岛体形态、吸附、悬停展开、图钉、拖动变形、托盘设置全部由岛仔自己管理。
 
+## 界面（本轮重写）
+
+整窗自绘，围绕「液态玻璃」组织，不再依赖 egui 默认控件皮肤：
+
+- `theme.rs`：配色、整窗背景（底色渐变 + 两团跟随封面主色缓慢漂移的霞光）、玻璃面板
+  （半透明底 + 上缘高光 + 1px 细边 + 模糊投影）、自绘滑杆与开关。
+- `icons.rs`：全部图标用 painter 现画，任意缩放都清晰。
+- `cover.rs`：从音频标签读内嵌封面，解码后上传成纹理；同时算主色驱动整窗色调。
+- `ui.rs`：标题栏（可拖动 + 最小化/最大化/关闭）、侧栏（导航 + 歌单 + 状态）、
+  主页（正在播放大卡 + 最近加入封面墙 + 收藏）、音乐库（搜索 / 排序 / 列表与网格切换）、
+  歌单（卡片墙 + 详情页 + 重命名 + 删除 + 移除曲目）、搜索、设置（外观 / 播放 / 文件夹 / 岛仔 / 关于）、
+  悬浮播放器底栏（封面、歌词行、进度、音量、模式、队列、岛仔开关）、
+  右侧队列抽屉、全屏歌词页（大封面 + 跟随高亮 + 点行跳转）、右下角通知堆叠。
+
+快捷键：`空格` 播放/暂停、`Ctrl+←/→` 上一首/下一首、`↑/↓` 音量、`Esc` 关闭浮层。
+系统媒体键通过 SMTC 会话直达（和岛仔共用同一条会话）。
+
 ## 目录结构
 
 ```
 desktop-app/
 ├─ rust/                       # Z music 大面板（Rust + egui 重构）
-│  ├─ src/                     # app / ui / player / library / lyrics / store / model
+│  ├─ src/                     # app / ui / theme / icons / cover / player / library / lyrics / store / model
 │  ├─ testdata/                # 验收用 demo.wav + demo.lrc
 │  ├─ ACCEPTANCE.md            # 本轮验收清单
 │  └─ README.md
