@@ -3,6 +3,7 @@ mod library;
 mod lyrics;
 mod model;
 mod player;
+mod smtc_pub;
 mod store;
 mod ui;
 

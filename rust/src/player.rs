@@ -87,6 +87,21 @@ impl Player {
         if let Some(sink) = &self.sink { let _ = sink.try_seek(target); }
     }
 
+    /// 按绝对秒数跳转（岛仔进度条回传的就是绝对秒）。
+    pub fn seek_to(&mut self, seconds: f64) {
+        if !seconds.is_finite() || seconds < 0.0 { return; }
+        let duration = self.duration();
+        let target = if duration > 0.0 { seconds.min(duration) } else { seconds };
+        if let Some(sink) = &self.sink {
+            let _ = sink.try_seek(Duration::from_secs_f64(target));
+        }
+    }
+
+    /// 按「应该播放 / 应该暂停」对齐状态，供系统媒体会话的 Play / Pause 按钮使用。
+    pub fn set_playing(&mut self, playing: bool) {
+        if self.playing != playing { self.toggle(); }
+    }
+
     pub fn tick(&mut self) {
         if !self.playing || !self.started { return; }
         if self.sink.as_ref().is_some_and(|sink| sink.empty()) {

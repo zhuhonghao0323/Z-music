@@ -187,6 +187,8 @@ pub struct ZMusicApp {
     pub player: Player,
     pub lyrics: Lyrics,
     pub island_host: IslandProcess,
+    /// 把当前播放状态发布成 Windows 媒体会话，供岛仔原版读取与反控。
+    pub smtc: crate::smtc_pub::Publisher,
     pub view: View,
     pub search: String,
     pub selected_playlist: Option<String>,
@@ -208,6 +210,7 @@ impl ZMusicApp {
             player: Player::new(),
             lyrics: Lyrics::default(),
             island_host: IslandProcess::default(),
+            smtc: crate::smtc_pub::Publisher::default(),
             view: View::Home,
             search: String::new(),
             selected_playlist: None,
@@ -319,6 +322,55 @@ impl ZMusicApp {
         self.lyrics = Lyrics::load_for_audio(Path::new(&track.path));
     }
 
+    /// 每帧把播放状态同步到系统媒体会话，并处理岛体发回来的控制命令。
+    /// 岛仔关闭时不发布，避免任务栏/音量浮层里出现一个点了没反应的幽灵会话。
+    fn sync_media_session(&mut self, frame: &eframe::Frame) {
+        if !self.settings.island.enabled {
+            if self.smtc.is_active() { self.smtc.stop(); }
+            return;
+        }
+        let Some(hwnd) = window_hwnd(frame) else { return; };
+        self.smtc.ensure(hwnd);
+
+        let snapshot = {
+            let player = &self.player;
+            match player.current() {
+                Some(track) => crate::smtc_pub::Snapshot {
+                    title: track.title.clone(),
+                    artist: if track.artist.trim().is_empty() { "未知艺术家".to_string() } else { track.artist.clone() },
+                    album: track.album.clone(),
+                    playing: player.playing,
+                    position: player.position(),
+                    duration: player.duration(),
+                },
+                None => crate::smtc_pub::Snapshot::default(),
+            }
+        };
+        self.smtc.publish(&snapshot);
+
+        if let Some(error) = self.smtc.take_error() {
+            self.toast(error);
+        }
+
+        let commands = self.smtc.drain();
+        for command in commands {
+            use crate::smtc_pub::Command;
+            match command {
+                Command::Play => self.player.set_playing(true),
+                Command::Pause => self.player.set_playing(false),
+                Command::Next => {
+                    self.player.next();
+                    self.sync_lyrics(true);
+                }
+                Command::Prev => {
+                    self.player.prev();
+                    self.sync_lyrics(true);
+                }
+                Command::Seek(seconds) => self.player.seek_to(seconds),
+            }
+        }
+    }
+
     fn save_if_needed(&mut self) {
         if self.settings_dirty {
             let _ = self.store.save_settings(&self.settings);
@@ -332,12 +384,13 @@ impl ZMusicApp {
 }
 
 impl eframe::App for ZMusicApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.player.tick();
         self.sync_lyrics(false);
         let desired = self.settings.island.enabled;
         let exe_override = self.settings.island.executable.clone();
         self.island_host.sync(desired, &exe_override);
+        self.sync_media_session(frame);
 
         ui::titlebar(self, ctx);
         ui::sidebar(self, ctx);
@@ -352,6 +405,16 @@ impl eframe::App for ZMusicApp {
 
         self.save_if_needed();
         ctx.request_repaint_after(std::time::Duration::from_millis(33));
+    }
+}
+
+/// 取主窗口的原生句柄：发布 SMTC 必须绑定一个属于本进程的顶层窗口。
+fn window_hwnd(frame: &eframe::Frame) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let handle = frame.window_handle().ok()?;
+    match handle.as_raw() {
+        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
+        _ => None,
     }
 }
 

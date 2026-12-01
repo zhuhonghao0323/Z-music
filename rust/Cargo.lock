@@ -3414,10 +3414,12 @@ dependencies = [
  "egui",
  "lofty",
  "rand",
+ "raw-window-handle",
  "rodio",
  "serde",
  "serde_json",
  "walkdir",
+ "windows",
 ]
 
 [[package]]
